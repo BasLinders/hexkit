@@ -177,6 +177,15 @@ def validate_input_df(df: pd.DataFrame, test_cols: List[str]) -> List[str]:
 # Rendering helpers
 # ---------------------------------------------------------------------------
 
+def _format_p(p: float) -> str:
+    """Human-readable p-value: fixed 4 decimals, scientific notation when tiny."""
+    if p == 0.0:
+        return "< 1e-300"  # underflowed to zero in floating point
+    if p < 1e-4:
+        return f"{p:.2e}"
+    return f"{p:.4f}"
+
+
 def render_model_summary(results: List[Dict[str, Any]]) -> None:
     """
     Renders the coefficient summary table and interaction analysis section.
@@ -191,15 +200,17 @@ def render_model_summary(results: List[Dict[str, Any]]) -> None:
                 "Coef.": r["coefficient"],
                 "Std.Err.": r["std_err"],
                 "z": r["z_score"],
-                "P>|z|": r["p_value"],
             }
             for r in results
         ],
         index=[r["term"] for r in results],
-    )
+    ).astype(float).round(4)
+    # Format p-values separately: with large samples they are often far below
+    # 1e-4 and would otherwise round to a misleading 0.
+    summary_df["P>|z|"] = [_format_p(r["p_value"]) for r in results]
 
     st.write("### Model Summary")
-    st.dataframe(summary_df.astype(float).round(4), width="stretch")
+    st.dataframe(summary_df, width="stretch")
 
     # --- Interaction analysis -----------------------------------------------
     significant_interactions = [
@@ -293,7 +304,7 @@ def render_interaction_table(results: List[Dict[str, Any]]) -> None:
             {
                 "Interaction": r["term"],
                 "Coefficient": round(r["coefficient"], 4),
-                "p-value": round(r["p_value"], 4),
+                "p-value": _format_p(r["p_value"]),
                 "CI Lower": round(lower, 4),
                 "CI Upper": round(upper, 4),
                 "Significant": "✅" if r["p_value"] < ALPHA else "—",
