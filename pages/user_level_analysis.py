@@ -15,6 +15,7 @@ from foe.core.models import (
     ContinuousMetricConfig,
 )
 from utility.automation_engine import winsorize_continuous_data
+from utility.numeric_parsing import parse_numeric_column
 
 st.set_page_config(
     page_title="User level analysis",
@@ -154,6 +155,7 @@ def render_documentation():
 # Preprocess data
 def preprocess_data(df):
     errors = []
+    notes = []
     # Normalize column names: strip spaces & convert to lowercase
     df.columns = df.columns.str.strip().str.lower()
 
@@ -165,7 +167,7 @@ def preprocess_data(df):
     # Validate that experience_variant_label exists
     if 'experience_variant_label' not in df.columns:
         errors.append("Column 'experience_variant_label' is missing after preprocessing. Please check your CSV file.")
-        return df, errors  # Prevent further processing
+        return df, errors, notes  # Prevent further processing
 
     # Check for missing values in label
     if df['experience_variant_label'].isnull().any():
@@ -174,13 +176,31 @@ def preprocess_data(df):
     # Ensure categorical variable
     df['experience_variant_label'] = pd.Categorical(df['experience_variant_label'])
 
-    # Convert to numeric FIRST, then fill missing with 0
+    # Parse numeric columns, detecting decimal commas ("2942,37"). Values that
+    # can't be parsed stop the analysis: coercing them to 0 would silently turn
+    # buyers into non-buyers. Only genuinely empty cells are treated as 0.
     numeric_cols = ['total_item_quantity', 'purchase_revenue', 'profit']
     for col in numeric_cols:
-        if col in df:
-            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+        if col not in df:
+            continue
+        res = parse_numeric_column(df[col])
+        if res.error:
+            errors.append(f"Column '{col}' {res.error}.")
+            continue
+        if res.n_invalid:
+            examples = ", ".join(repr(v) for v in res.invalid_examples)
+            errors.append(
+                f"Column '{col}' has {res.n_invalid:,} value(s) that are not numbers "
+                f"(e.g. {examples}). Fix these in your CSV and upload it again."
+            )
+            continue
+        if res.decimal == ",":
+            notes.append(f"'{col}' uses a decimal comma; values were read accordingly.")
+        if res.n_blank:
+            notes.append(f"'{col}' has {res.n_blank:,} empty cell(s), treated as 0.")
+        df[col] = res.values.fillna(0)
 
-    return df, errors
+    return df, errors, notes
 
 def _fmt_pair(a, b, p=None):
     """Format a post-hoc pair for the conclusion, e.g. 'B vs A (p=0.0012)'."""
@@ -617,7 +637,7 @@ def run():
         prep_bar = st.progress(0, text="Reading the uploaded file…")
         raw_df = _read_csv_cached(uploaded_file)
         prep_bar.progress(55, text="Cleaning and validating columns…")
-        df, errors = preprocess_data(raw_df.copy())
+        df, errors, notes = preprocess_data(raw_df.copy())
         prep_bar.progress(100, text="Preprocessing complete.")
         prep_bar.empty()
 
@@ -625,6 +645,8 @@ def run():
             for error in errors:
                 st.error(error)
             return
+        for note in notes:
+            st.info(note)
 
         st.write("### A random sample of your data:")
         st.write(df.sample(min(10, len(df))))

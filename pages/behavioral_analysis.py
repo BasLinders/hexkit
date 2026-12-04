@@ -3,6 +3,7 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 from foe.behavioral import BehavioralEngine
+from utility.numeric_parsing import parse_numeric_column
 
 # Outlier detection, winsorizing / log transforms and Welch's t-test all run in
 # the shared FOE BehavioralEngine (foe.behavioral.operations). This page only
@@ -52,12 +53,22 @@ def preprocess_data(df):
 
     # Ensure types
     df['experience_variant_label'] = df['experience_variant_label'].astype(str)
-    df['visitor_metric'] = pd.to_numeric(df['visitor_metric'], errors='coerce')
-    
-    # Drop NaNs created by coercion
-    if df['visitor_metric'].isnull().any():
-        df = df.dropna(subset=['visitor_metric'])
-        st.warning("Dropped rows with non-numeric values in 'visitor_metric'.")
+    # Parse with decimal-comma detection. Values that still aren't numbers stop
+    # the analysis: dropping them silently (as before) removed every
+    # decimal-comma row, e.g. all buyers with cents in a revenue metric.
+    res = parse_numeric_column(df['visitor_metric'])
+    if res.error:
+        errors.append(f"Column 'visitor_metric' {res.error}.")
+    elif res.n_invalid:
+        examples = ", ".join(repr(v) for v in res.invalid_examples)
+        errors.append(
+            f"Column 'visitor_metric' has {res.n_invalid:,} value(s) that are not "
+            f"numbers (e.g. {examples}). Fix these in your CSV and upload it again."
+        )
+    else:
+        if res.decimal == ",":
+            st.info("'visitor_metric' uses a decimal comma; values were read accordingly.")
+        df['visitor_metric'] = res.values
 
     return df, errors
 

@@ -16,6 +16,7 @@ from foe.pretest import TrafficForecastingEngine
 from foe.continuous import ContinuousMetricEngine
 from foe.core.models import AlternativeHypothesis as FoeAlternative
 from foe.core.models import AnalysisUnit, VarianceScaling
+from utility.numeric_parsing import coerce_numeric_columns
 
 st.set_page_config(
     page_title="Pre-test analysis",
@@ -631,7 +632,7 @@ def _read_continuous_values(key_prefix: str) -> np.ndarray | None:
         uploaded = st.file_uploader("Upload CSV", type=["csv"], key=f"{key_prefix}_csv")
         if uploaded is not None:
             try:
-                dfc = pd.read_csv(uploaded, sep=None, engine="python", encoding="utf-8-sig")
+                dfc = coerce_numeric_columns(pd.read_csv(uploaded, sep=None, engine="python", encoding="utf-8-sig"))
             except Exception as exc:  # noqa: BLE001
                 st.error(f"Could not read CSV: {exc}")
                 return None
@@ -1438,7 +1439,7 @@ def render_seasonal_mode(kpi_type: str) -> None:
         return
 
     try:
-        df = pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig")
+        df = coerce_numeric_columns(pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig"))
         df.columns = [c.strip().lower() for c in df.columns]
         if "date" in df.columns:
             df = df.rename(columns={"date": "ds"})
