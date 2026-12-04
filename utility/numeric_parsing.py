@@ -96,3 +96,17 @@ def parse_numeric_column(series: pd.Series) -> NumericParseResult:
         n_invalid=int(invalid_mask.sum()),
         invalid_examples=raw[~blank][invalid_mask].head(5).tolist(),
     )
+
+
+def coerce_numeric_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert text columns that are entirely numbers (e.g. decimal-comma
+    values like "41230,50") to floats. Columns with any non-numeric value
+    (labels, dates) are left untouched."""
+    df = df.copy()
+    for col in df.columns:
+        if pd.api.types.is_numeric_dtype(df[col]):
+            continue
+        res = parse_numeric_column(df[col])
+        if not res.error and not res.n_invalid and res.n_blank < len(df):
+            df[col] = res.values
+    return df
