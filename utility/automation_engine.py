@@ -20,11 +20,11 @@ from foe.core.models import (
     ContinuousMetricConfig,
     ExperimentInput,
 )
-from foe.frequentist.operations import FrequentistEngine
+from foe.frequentist import FrequentistEngine
 from foe.frequentist import risk as foe_risk
-from foe.bayesian.operations import BayesianEngine
-from foe.continuous.operations import ContinuousMetricEngine
-from foe.pretest.operations import PretestEngine
+from foe.bayesian import BayesianEngine
+from foe.continuous import ContinuousMetricEngine
+from foe.pretest import PretestEngine
 
 # The Send step discovers each destination base/table's real field names live
 # via Airtable's metadata API (see utility/airtable_client.list_tables) and
@@ -596,7 +596,7 @@ def run_pretest_analysis_seasonal(
     comes back empty.
     """
     from foe.core.models import AnalysisUnit
-    from foe.pretest.forecasting import TrafficForecastingEngine
+    from foe.pretest import TrafficForecastingEngine
 
     alternative = _TAIL_MAP[tail]
     risk_pct = confidence_level * 100
@@ -647,7 +647,7 @@ def format_pretest_table(table: list[dict]) -> str:
     of json.dumps(...) — Airtable long-text fields don't render JSON or
     markdown tables, so a JSON blob just shows up as raw markup in the field.
 
-    row['MDE'] is already a percentage (PretestEngine._relative_mde multiplies
+    row['MDE'] is already a percentage (PretestEngine.relative_mde multiplies
     by 100 internally, matching pre_test_analysis.py's own relative_mde_pct
     convention) -- NOT a 0-1 fraction. Using Python's ':.2%' format spec here
     would multiply it by 100 a second time (12.42 -> "1242.29%" instead of

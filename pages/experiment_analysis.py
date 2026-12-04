@@ -18,12 +18,12 @@ import math
 from dataclasses import dataclass
 from typing import List, Tuple, Dict, Any, Optional
 
-from foe.frequentist.operations import FrequentistEngine, apply_sidak
-from foe.frequentist.confidence import compute_non_inferiority
+from foe.frequentist import FrequentistEngine, apply_sidak
+from foe.frequentist import compute_non_inferiority
 from foe.frequentist import risk as foe_risk
-from foe.srm.operations import SRMEngine
+from foe.srm import SRMEngine
 from foe.core.models import AlternativeHypothesis, BusinessCaseInput, ExperimentInput
-from foe.bayesian.operations import (
+from foe.bayesian import (
     BayesianEngine,
     LiftPrior,
     get_lift_prior,

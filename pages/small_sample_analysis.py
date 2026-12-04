@@ -23,8 +23,8 @@ import pandas as pd
 import streamlit as st
 
 from foe.core.models import AlternativeHypothesis, ExperimentInput
-from foe.frequentist.boschloo import BoschlooEngine
-from foe.frequentist.operations import FrequentistEngine, apply_sidak
+from foe.frequentist import BoschlooEngine
+from foe.frequentist import FrequentistEngine, apply_sidak
 
 from utility.small_sample import BOSCHLOO_MAX_PER_ARM
 

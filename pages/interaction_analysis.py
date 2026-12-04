@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 from scipy.stats import norm
-from foe.interaction.operations import InteractionEngine
+from foe.interaction import InteractionEngine
 
 # ---------------------------------------------------------------------------
 # Page config

@@ -24,4 +24,4 @@ requests>=2.31.0
 pydantic>=2.0.0
 google-genai>=0.3.0
 # FOE on main:
-foe[bigquery] @ git+https://github.com/BasLinders/first-order-engine.git@0032739a4c62ddc0172b5c4d0c24b8dde7b0e611
+foe[bigquery] @ git+https://github.com/BasLinders/first-order-engine.git@ca987c9050ed99152ac0e9703536c1dee7221af9

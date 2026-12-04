@@ -10,7 +10,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from foe.bayesian.operations import LiftPrior, get_lift_prior
+from foe.bayesian import LiftPrior, get_lift_prior
 
 PRIOR_WIDTHS = ["narrow", "medium", "wide"]
 
