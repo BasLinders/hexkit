@@ -3,7 +3,7 @@ import altair as alt
 import pandas as pd
 import string
 import math
-from foe.srm.operations import SRMEngine
+from foe.srm import SRMEngine
 
 # SRM threshold used by this page. The chi-squared goodness-of-fit test itself
 # runs in the shared FOE SRMEngine (foe.srm.operations).

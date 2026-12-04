@@ -7,7 +7,7 @@ import seaborn as sns
 import matplotlib.pyplot as plt
 import streamlit as st
 
-from foe.continuous.operations import ContinuousMetricEngine
+from foe.continuous import ContinuousMetricEngine
 from foe.core.models import (
     AlternativeHypothesis,
     AnalysisUnit,

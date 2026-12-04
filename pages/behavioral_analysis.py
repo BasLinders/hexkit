@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
-from foe.behavioral.operations import BehavioralEngine
+from foe.behavioral import BehavioralEngine
 
 # Outlier detection, winsorizing / log transforms and Welch's t-test all run in
 # the shared FOE BehavioralEngine (foe.behavioral.operations). This page only

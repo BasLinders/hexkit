@@ -6,10 +6,10 @@ import numpy as np
 import uuid
 from pydantic import ValidationError
 from st_supabase_connection import SupabaseConnection
-from foe.bayesian.operations import BayesianEngine, get_lift_prior
+from foe.bayesian import BayesianEngine, get_lift_prior
 from utility.lift_prior_ui import PRIOR_WIDTHS, normalize_width, width_label
 from foe.core.models import BusinessCaseInput, ExperimentInput
-from foe.sequential.operations import SequentialEngine, TestType as FoeSequentialTestType
+from foe.sequential import SequentialEngine, TestType as FoeSequentialTestType
 
 # --- CONSTANTS & CONFIGURATION ---
 st.set_page_config(page_title="Sequential Analysis", layout="wide")

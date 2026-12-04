@@ -11,9 +11,9 @@ import streamlit.components.v1 as components
 from dataclasses import dataclass
 from scipy.stats import gamma as scipy_gamma
 from scipy.stats import nbinom
-from foe.pretest.operations import PretestEngine
-from foe.pretest.forecasting import TrafficForecastingEngine
-from foe.continuous.operations import ContinuousMetricEngine
+from foe.pretest import PretestEngine
+from foe.pretest import TrafficForecastingEngine
+from foe.continuous import ContinuousMetricEngine
 from foe.core.models import AlternativeHypothesis as FoeAlternative
 from foe.core.models import AnalysisUnit, VarianceScaling
 
