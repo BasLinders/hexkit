@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 import numpy as np
 import pandas as pd
@@ -16,7 +15,7 @@ from foe.pretest import TrafficForecastingEngine
 from foe.continuous import ContinuousMetricEngine
 from foe.core.models import AlternativeHypothesis as FoeAlternative
 from foe.core.models import AnalysisUnit, VarianceScaling
-from utility.numeric_parsing import coerce_numeric_columns
+from utility.numeric_parsing import coerce_numeric_columns, parse_pasted_values
 
 st.set_page_config(
     page_title="Pre-test analysis",
@@ -519,29 +518,24 @@ def validate_baseline(inputs: BaselineInputs) -> str | None:
     return None
 
 
-def _parse_numeric(raw: str) -> np.ndarray:
-    tokens = re.split(r"[\s,;]+", raw.strip())
-    vals: list[float] = []
-    for tok in tokens:
-        if not tok:
-            continue
-        try:
-            vals.append(float(tok))
-        except ValueError:
-            continue
-    return np.array(vals, dtype=float)
-
-
 def _render_gamma_fit(fit: GammaFit, values: np.ndarray) -> None:
     """Show fitted Gamma parameters and an overlay of the empirical histogram
     against the fitted density."""
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Mean", f"{fit.mean:,.2f}")
-    m2.metric("Std dev", f"{np.sqrt(fit.variance):,.2f}")
-    m3.metric("CV", f"{fit.cv:.2f}")
-    m4.metric("Shape k", f"{fit.k:.3f}")
-
     pos = values[values > 0]
+    obs_mean = float(pos.mean())
+    obs_sd = float(pos.std(ddof=1))
+    obs_cv = obs_sd / obs_mean
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Mean", f"{obs_mean:,.2f}")
+    m2.metric("Std dev", f"{obs_sd:,.2f}")
+    m3.metric("CV", f"{obs_cv:.2f}")
+    m4.metric("Fitted Gamma CV", f"{fit.cv:.2f}", help=f"1/√k with shape k = {fit.k:.3f}.")
+    if obs_cv > 1.15 * fit.cv:
+        st.caption(
+            f"The fitted Gamma curve has a CV of {fit.cv:.2f}, below the observed "
+            f"{obs_cv:.2f}: it misses part of the long tail of large values. "
+            "Planning uses the observed mean and variance, not the curve's."
+        )
     fig = go.Figure()
     fig.add_trace(go.Histogram(
         x=pos,
@@ -572,12 +566,11 @@ def _render_gamma_fit(fit: GammaFit, values: np.ndarray) -> None:
 def _render_negbin_fit(fit: NegBinFit, values: np.ndarray) -> None:
     """Show fitted Negative Binomial parameters and an overlay of the
     empirical histogram against the fitted probability mass function."""
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Mean", f"{fit.mean:,.2f}")
-    m2.metric("Std dev", f"{np.sqrt(fit.variance):,.2f}")
-    m3.metric("Dispersion (α)", f"{fit.alpha:.3f}")
-
     pos = values[values >= 0]
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Mean", f"{pos.mean():,.2f}")
+    m2.metric("Std dev", f"{pos.std(ddof=1):,.2f}")
+    m3.metric("Dispersion (α)", f"{fit.alpha:.3f}")
     # NB2 -> scipy's (n, p) parameterization: n = 1/alpha, p = n / (n + mean).
     n_param = 1.0 / fit.alpha
     p_param = n_param / (n_param + fit.mean)
@@ -621,13 +614,40 @@ def _read_continuous_values(key_prefix: str) -> np.ndarray | None:
     values: np.ndarray | None = None
     if src == "Paste values":
         raw = st.text_area(
-            "Paste values (comma-, space-, or newline-separated):",
+            "Paste values (one per line, or separated by spaces, semicolons or \", \"):",
             key=f"{key_prefix}_raw",
             height=120,
             placeholder="12.50, 41.20, 8.75, 102.00, ...",
         )
         if raw and raw.strip():
-            values = _parse_numeric(raw)
+            parsed = parse_pasted_values(raw)
+            if parsed.error:
+                st.error(f"Could not read the pasted values: the data {parsed.error}.")
+                return None
+            if parsed.n_invalid:
+                examples = ", ".join(f"'{e}'" for e in parsed.invalid_examples)
+                hint = ""
+                if any(str(e).count(".") > 1 or str(e).count(",") > 1
+                       for e in parsed.invalid_examples):
+                    hint = (
+                        " Values with more than one separator usually mean a "
+                        "thousands separator was copied along (e.g. '1.234.56' "
+                        "after replacing commas with periods). Paste the numbers "
+                        "as shown, with or without decimal commas: both are read."
+                    )
+                st.error(
+                    f"{parsed.n_invalid:,} pasted value(s) could not be read, "
+                    f"e.g. {examples}. Fix or remove them before fitting: "
+                    f"leaving them out would distort the distribution.{hint}"
+                )
+                return None
+            values = parsed.values
+            note = f"Read {values.size:,} values"
+            if parsed.decimal == ",":
+                note += " (decimal comma detected)"
+            if parsed.n_labels:
+                note += f"; ignored {parsed.n_labels:,} text entr{'y' if parsed.n_labels == 1 else 'ies'} such as a header"
+            st.caption(note + ".")
     else:
         uploaded = st.file_uploader("Upload CSV", type=["csv"], key=f"{key_prefix}_csv")
         if uploaded is not None:
@@ -686,13 +706,13 @@ def _continuous_metric_inputs(
         horizontal=True,
         key="cont_method",
         help=(
-            "Fit a model to a sample of individual transaction values, or enter "
-            "summary numbers directly. The fit auto-detects discrete count "
-            "metrics (e.g. items per order) and uses a Negative Binomial model "
-            "instead of Gamma for those, matching how the post-test tool treats "
-            "the same kind of metric. For a per-visitor metric you also supply "
-            "the conversion rate, which folds the non-converting (zero) "
-            "visitors into the mean and variance."
+            "Use a sample of individual values, or enter summary numbers "
+            "directly. With a sample, planning uses its observed mean and "
+            "variance; a model is fitted alongside as a check on the shape "
+            "(Gamma, or Negative Binomial for discrete count metrics such as "
+            "items per order, matching the post-test tool). For a per-visitor "
+            "metric, include non-buyers as zeros to take the conversion rate "
+            "from the data, or paste buyers only and enter it."
         ),
     )
 
@@ -730,20 +750,40 @@ def _continuous_metric_inputs(
         return float(mean), float(variance), scaling
 
     # ---- Fit-from-data path -----------------------------------------------
-    st.caption(
-        "Paste or upload a sample of **individual transaction values** "
-        "(positive amounts, or counts, one per order)."
-    )
+    # Planning uses the observed mean and variance of the sample. The fitted
+    # model is shown as a check on the shape only: a Gamma fit to order values
+    # typically understates the variance (MLE is driven by the bulk, not the
+    # long tail), which undersizes the test.
+    if per_visitor:
+        st.caption(
+            "Paste or upload one value per **visitor**, with **0 for visitors who "
+            "didn't buy**: the conversion rate is then taken from the data. A "
+            "sample of order values only (no zeros) also works; you then enter "
+            "the conversion rate."
+        )
+    else:
+        st.caption(
+            "Paste or upload a sample of **individual transaction values** "
+            "(positive amounts, or counts, one per order)."
+        )
     values = _read_continuous_values("cont")
     if values is None or values.size == 0:
-        st.info("Provide transaction values to fit a model.")
+        st.info("Provide values to fit a model.")
         return 0.0, 0.0, scaling
 
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
     positive = values[values > 0]
-    n_zeros = int(values.size - positive.size)
+    n_zeros = int((values == 0).sum())
+    n_negative = int((values < 0).sum())
     if positive.size < 2:
         st.warning("Need at least two positive values to fit a model.")
         return 0.0, 0.0, scaling
+    if n_negative:
+        st.caption(
+            f"{n_negative:,} negative value(s) (e.g. refunds) were left out."
+        )
+    _warn_extreme_values(positive)
 
     # Count-data gate: a discrete, non-negative count metric (e.g. items or
     # tickets per order) is structurally unsuited to the Gamma's continuous,
@@ -752,7 +792,8 @@ def _continuous_metric_inputs(
     # instead, mirroring the post-test tool's count-data gate so pre-test
     # planning and post-test hypothesis testing agree on how the metric is
     # modelled.
-    if ContinuousMetricEngine.is_count_kpi(values):
+    nonneg = values[values >= 0]
+    if ContinuousMetricEngine.is_count_kpi(nonneg):
         st.info(
             "**Detected: discrete count metric** (e.g. items per order). Fitting "
             "a Negative Binomial model instead of Gamma -- count data is "
@@ -761,65 +802,91 @@ def _continuous_metric_inputs(
             "post-test tool models the same kind of metric."
         )
         try:
-            nb_fit = fit_negbin_count(values)
+            nb_fit = fit_negbin_count(nonneg)
         except Exception as exc:  # noqa: BLE001
             st.warning(f"Negative Binomial fit failed: {exc}")
             return 0.0, 0.0, scaling
-
-        if n_zeros > 0:
-            st.caption(
-                f"{n_zeros:,} negative value(s) were excluded from the fit "
-                "(a count metric cannot be negative)."
-            )
-        _render_negbin_fit(nb_fit, values)
-        m, v = nb_fit.mean, nb_fit.variance
+        _render_negbin_fit(nb_fit, nonneg)
     else:
         try:
-            fit = fit_gamma(values)
+            fit = fit_gamma(positive)
         except ValueError as exc:
             st.warning(str(exc))
             return 0.0, 0.0, scaling
-
         if n_zeros > 0:
             st.caption(
-                f"{n_zeros:,} non-positive value(s) were excluded from the Gamma fit "
-                "(the Gamma is defined for x > 0; zeros are handled via the "
-                "conversion rate below for per-visitor metrics)."
+                f"{n_zeros:,} zero value(s) were left out of the Gamma fit (the "
+                "Gamma is defined for x > 0)"
+                + ("; they count as non-buying visitors below." if per_visitor else ".")
             )
-        _render_gamma_fit(fit, values)
-
-        # Transaction-level moments from the fit.
-        m, v = fit.mean, fit.variance
+        _render_gamma_fit(fit, positive)
 
     if not per_visitor:
-        return float(m), float(v), scaling
+        # Per transaction: zeros are only meaningful for a count metric.
+        sample = nonneg if ContinuousMetricEngine.is_count_kpi(nonneg) else positive
+        return float(sample.mean()), float(sample.var(ddof=1)), scaling
 
-    # Per-visitor: combine the buyer distribution with the conversion rate.
-    cr_pct = st.number_input(
-        "Conversion rate (% of visitors who transact):",
-        min_value=0.0, max_value=100.0, step=0.1,
-        value=st.session_state.get("cont_conv_rate", 5.0),
-        key="cont_conv_rate",
-        help=(
-            "Used to fold non-converting visitors into the per-visitor mean and "
-            "variance: mean = p·m, variance = p·v + m²·p(1−p)."
-        ),
-    )
-    p = cr_pct / 100.0
-    if p <= 0:
-        st.info("Enter a conversion rate above 0% for a per-visitor metric.")
-        return 0.0, 0.0, scaling
+    if n_zeros > 0:
+        # The sample already holds the non-buyers: use it as it is.
+        p = positive.size / nonneg.size
+        mean_r = float(nonneg.mean())
+        var_r = float(nonneg.var(ddof=1))
+        source = (
+            f"Observed over {nonneg.size:,} visitors, of whom {positive.size:,} "
+            f"bought: a {p:.1%} conversion rate, taken from the zeros in the data."
+        )
+    else:
+        # Buyers only: fold in the non-buyers with an entered conversion rate.
+        cr_pct = st.number_input(
+            "Conversion rate (% of visitors who transact):",
+            min_value=0.0, max_value=100.0, step=0.1,
+            value=st.session_state.get("cont_conv_rate", 5.0),
+            key="cont_conv_rate",
+            help=(
+                "The sample has no zeros, so it holds buyers only. The "
+                "conversion rate folds the non-buying visitors into the "
+                "per-visitor mean and variance: mean = p·m, "
+                "variance = p·v + m²·p(1−p)."
+            ),
+        )
+        p = cr_pct / 100.0
+        if p <= 0:
+            st.info("Enter a conversion rate above 0% for a per-visitor metric.")
+            return 0.0, 0.0, scaling
+        m = float(positive.mean())
+        v = float(positive.var(ddof=1))
+        mean_r, var_r = compound_per_visitor_moments(m, v, p)
+        source = (
+            f"Derived from the observed average order value {m:,.2f}, "
+            f"order-value variance {v:,.1f}, and a {cr_pct:.1f}% conversion rate."
+        )
 
-    mean_r, var_r = compound_per_visitor_moments(m, v, p)
     d1, d2, d3 = st.columns(3)
     d1.metric("Per-visitor mean", f"{mean_r:,.2f}")
     d2.metric("Per-visitor std dev", f"{np.sqrt(var_r):,.2f}")
     d3.metric("Per-visitor CV", f"{np.sqrt(var_r) / mean_r:.2f}" if mean_r > 0 else "-")
-    st.caption(
-        f"Derived from average order value {m:,.2f}, order-value variance "
-        f"{v:,.1f}, and a {cr_pct:.1f}% conversion rate."
-    )
+    st.caption(source)
     return float(mean_r), float(var_r), scaling
+
+
+def _warn_extreme_values(positive: np.ndarray) -> None:
+    """Flag values far above the rest, such as a pasted total row or a test
+    order: a single one can dominate the variance and so the sample size."""
+    if positive.size < 100:
+        return
+    q99 = float(np.quantile(positive, 0.99))
+    extreme = np.sort(positive[positive > 20 * q99])[::-1]
+    if extreme.size == 0:
+        return
+    share = float(extreme.sum() / positive.sum())
+    shown = ", ".join(f"{x:,.2f}" for x in extreme[:3])
+    st.warning(
+        f"{extreme.size:,} value(s) are more than 20× the 99th percentile "
+        f"({q99:,.2f}): {shown}{' …' if extreme.size > 3 else ''}, together "
+        f"{share:.0%} of the total. Check that these are single orders or "
+        "visitors and not a total row (e.g. a row for untracked users) or test "
+        "orders: they weigh heavily on the variance and so on the sample size."
+    )
 
 
 def get_baseline_inputs(
