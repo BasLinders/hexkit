@@ -13,6 +13,7 @@ with a clear error.
 from dataclasses import dataclass, field
 import re
 
+import numpy as np
 import pandas as pd
 
 # Currency symbols and (non-breaking) spaces that may surround or group numbers.
@@ -110,3 +111,83 @@ def coerce_numeric_columns(df: pd.DataFrame) -> pd.DataFrame:
         if not res.error and not res.n_invalid and res.n_blank < len(df):
             df[col] = res.values
     return df
+
+
+# ---------------------------------------------------------------------------
+# Pasted values
+# ---------------------------------------------------------------------------
+
+# Separators between pasted values: whitespace (newlines from a spreadsheet
+# column, tabs, spaces), semicolons, and a comma followed by whitespace or the
+# end ("12.5, 41.2"). A comma *inside* a token is left for the decimal
+# detection, so "142,58" stays one value instead of becoming 142 and 58.
+_PASTE_SEP_RE = re.compile(r"[\s;]+|,(?=\s|$)")
+_LETTER_RE = re.compile(r"[A-Za-z]")
+
+
+@dataclass
+class PastedValuesResult:
+    values: np.ndarray
+    n_labels: int = 0          # tokens with letters, e.g. a pasted header
+    n_invalid: int = 0         # number-like tokens that could not be parsed
+    invalid_examples: list = field(default_factory=list)
+    decimal: str = "."
+    error: str | None = None
+
+
+def _is_label(token: str) -> bool:
+    """A token with letters that isn't a finite number such as '1e3'."""
+    if not _LETTER_RE.search(token):
+        return False
+    try:
+        return not np.isfinite(float(token))
+    except ValueError:
+        return True
+
+
+def parse_pasted_values(raw: str) -> PastedValuesResult:
+    """Parse pasted numbers, detecting decimal comma vs decimal point.
+
+    Values may be separated by newlines, tabs, spaces, semicolons, or ", ".
+    A single-line list without spaces ("12.5,41.2,8.75") is still read as
+    comma-separated when the comma can't be a decimal separator. Values that
+    can't be read are counted and returned, never silently dropped.
+    """
+    tokens = [t for t in _PASTE_SEP_RE.split(raw.strip()) if t]
+    labels = [t for t in tokens if _is_label(t)]
+    numeric = [t for t in tokens if not _is_label(t)]
+    if not numeric:
+        return PastedValuesResult(values=np.array([], dtype=float), n_labels=len(labels))
+
+    res = parse_numeric_column(pd.Series(numeric, dtype="string"))
+
+    if res.error or res.n_invalid:
+        # Legacy form: one line of comma-separated values without spaces.
+        # Not when every comma value could be a thousands group ("1,500"):
+        # that stays an error rather than a guess.
+        comma_tokens = [t for t in numeric if "," in t]
+        single_line = "\n" not in raw.strip()
+        ambiguous = comma_tokens and all(
+            _AMBIGUOUS_COMMA_RE.match(re.sub(_STRIP_RE, "", t)) for t in comma_tokens
+        )
+        if single_line and comma_tokens and not ambiguous:
+            pieces = [p for t in numeric for p in re.sub(_STRIP_RE, "", t).split(",") if p]
+            try:
+                vals = np.array([float(p) for p in pieces], dtype=float)
+            except ValueError:
+                pass
+            else:
+                return PastedValuesResult(values=vals, n_labels=len(labels))
+
+    if res.error:
+        return PastedValuesResult(values=np.array([], dtype=float),
+                                  n_labels=len(labels), error=res.error)
+
+    vals = res.values.to_numpy(dtype=float)
+    return PastedValuesResult(
+        values=vals[~np.isnan(vals)],
+        n_labels=len(labels),
+        n_invalid=res.n_invalid,
+        invalid_examples=res.invalid_examples,
+        decimal=res.decimal,
+    )
