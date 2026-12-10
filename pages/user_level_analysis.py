@@ -287,6 +287,13 @@ STAT_LABELS = {
 }
 
 
+def _label(labels: dict[str, str], name: str | None) -> str:
+    """Display label for a FOE statistic/effect name, which may be None."""
+    if name is None:
+        return ""
+    return labels.get(name, name)
+
+
 def _test_reason(result):
     """Why FOE picked the main test; Welch's ANOVA depends on is_normal."""
     if result.test_name == "Welch's ANOVA" and result.is_normal is False:
@@ -366,8 +373,7 @@ def _render_distribution_test(result, labels):
         if result.distribution_p_value is not None:
             parts.append(f"p-value = {result.distribution_p_value:.4g}")
         if result.distribution_effect_size is not None:
-            name = EFFECT_LABELS.get(result.distribution_effect_size_name,
-                                     result.distribution_effect_size_name)
+            name = _label(EFFECT_LABELS, result.distribution_effect_size_name)
             parts.append(f"{name} = {result.distribution_effect_size:.4f}")
         if parts:
             st.write("* " + ", ".join(parts))
@@ -531,7 +537,7 @@ def perform_stat_tests_and_conclusions(
         st.markdown(f"_Reason: {reason}_")
 
     if result.test_statistic is not None:
-        stat_line = f"* {STAT_LABELS.get(result.test_statistic_name, result.test_statistic_name)} = {result.test_statistic:.4f}"
+        stat_line = f"* {_label(STAT_LABELS, result.test_statistic_name)} = {result.test_statistic:.4f}"
         if result.test_statistic_name == "U":
             stat_line += f" (for '{labels[0]}')"
         st.write(stat_line)
@@ -542,7 +548,7 @@ def perform_stat_tests_and_conclusions(
             st.caption("α = 0: the counts show no overdispersion, so the Negative Binomial "
                        "model reduces to Poisson. The test is still valid.")
     if result.effect_size is not None:
-        effect_label = EFFECT_LABELS.get(result.effect_size_name, result.effect_size_name)
+        effect_label = _label(EFFECT_LABELS, result.effect_size_name)
         st.write(f"* _Effect Size ({effect_label}): {result.effect_size:.4f}_")
         if result.effect_size_name == "rank_biserial":
             st.caption(f"Positive values mean '{labels[1]}' tends to be higher than '{labels[0]}'.")
@@ -615,7 +621,7 @@ def perform_stat_tests_and_conclusions(
         st.caption(f"_Control (baseline) variant: **{control}**._")
         group_stats = {row[GROUP_COL]: row for row in result.summary_stats}
 
-        if control not in group_stats:
+        if control is None or control not in group_stats:
             st.error(
                 f"Control variant '{control}' has no data after processing "
                 "(e.g. it may have been entirely removed by outlier handling)."
@@ -631,6 +637,7 @@ def perform_stat_tests_and_conclusions(
                     daily_visitors = len(analysis_df) / test_duration_days
                     bc_counts = None
                 else:
+                    assert visitor_counts  # guaranteed by the per_transaction check above
                     daily_visitors = sum(visitor_counts.values()) / test_duration_days
                     bc_counts = {str(k): v for k, v in visitor_counts.items()}
 
@@ -688,7 +695,7 @@ def perform_stat_tests_and_conclusions(
                          "but this rank test does not compare averages, so no variant "
                          "can be named as having the higher mean.")
             else:
-                best = max(means, key=means.get)
+                best = max(means, key=lambda label: means[label])
                 st.write(f"The means of '{labels[0]}' and '{labels[1]}' differ significantly; "
                          f"**'{best}'** has the higher mean ({means[best]:.4f}).")
 
@@ -973,7 +980,7 @@ def run():
         # Detection threshold: the chosen SD count, else a default of 5 SD
         # (for reporting under None / Log Transform / Percentile, and for
         # Removal + Percentile).
-        detect_k = outlier_stdev if method == 'Standard Deviation' else 5
+        detect_k = outlier_stdev if method == 'Standard Deviation' and outlier_stdev is not None else 5
         with st.spinner("Scanning for outliers…"):
             try:
                 outlier_res = ContinuousMetricEngine.detect_outliers(
@@ -1005,25 +1012,26 @@ def run():
 
         col1, col2 = st.columns(2)
         with col1:
-            st.write("### Raw Data Box Plot")
+            #st.write("### Raw Data Box Plot")
             fig_box, ax_box = plt.subplots()
             sns.boxplot(x='experience_variant_label', y=kpi, data=raw_plot_df, palette=sns.color_palette("hls", num_variants), hue='experience_variant_label', legend=False)
             if raw_min is not None:
                 ax_box.set_ylim(raw_min, raw_max)
+            plt.title("Raw Data Box Plot")
             st.pyplot(fig_box)
             if raw_note:
                 st.caption(raw_note)
             plt.clf()
 
         with col2:
-            st.write("### Raw Data Histogram with KDE")
+            #st.write("### Raw Data Histogram with KDE")
             fig_hist, ax_hist = plt.subplots()
             hist_kwargs = {"kde": True, "bins": 30, "ax": ax_hist}
             if raw_min is not None:
                 # Bin within the visible window so a long tail/outlier doesn't make
                 # the bins so wide the data collapses into one bar.
                 hist_kwargs["binrange"] = (raw_min, raw_max)
-            sns.histplot(raw_plot_df[kpi], **hist_kwargs)
+            sns.histplot(x=raw_plot_df[kpi], **hist_kwargs)
             if raw_min is not None:
                 ax_hist.set_xlim(raw_min, raw_max)
             plt.title("Raw Data Histogram with KDE")
@@ -1056,6 +1064,7 @@ def run():
             if outlier_handling == 'Winsorizing (STD/Percentile)':
                 # FOE's winsorize_series with exclude_zeros=True: caps come from
                 # the non-zero rows and zero rows stay at 0.
+                assert method in ('Standard Deviation', 'Percentile')  # set by the selectbox above
                 processed_df, lower_cap, upper_cap, cap_desc = winsorize_continuous_data(
                     processed_df, kpi, method, outlier_stdev, percentile,
                 )
@@ -1114,18 +1123,19 @@ def run():
             rfcol1, rfcol2 = st.columns(2)
 
             with rfcol1:
-                st.write("### Refitted Data Box Plot")
+                #st.write("### Refitted Data Box Plot")
                 fig_box, ax_box = plt.subplots()
                 sns.boxplot(x='experience_variant_label', y=kpi, data=proc_plot_df, palette=sns.color_palette("hls", num_variants), hue='experience_variant_label', legend=False)
                 if processed_min is not None:
                     ax_box.set_ylim(processed_min, processed_max)
+                plt.title("Refitted Data Box Plot")
                 st.pyplot(fig_box)
                 if proc_note:
                     st.caption(proc_note)
                 plt.clf()
 
                 if model_after is not None:
-                    st.write("### Refitted QQ Plot")
+                    #st.write("### Refitted QQ Plot")
                     influence = model_after.get_influence()
                     std_residuals = pd.Series(influence.resid_studentized_internal)
                     plot_data = std_residuals
@@ -1151,7 +1161,7 @@ def run():
 
             with rfcol2:
                 if model_after is not None:
-                    st.write("### Refitted Data Histogram with KDE")
+                    #st.write("### Refitted Data Histogram with KDE")
                     resid_series = model_after.resid
                     resid_note = None
                     if unit == "per_visitor":
