@@ -1123,33 +1123,34 @@ def run():
                 if proc_note:
                     st.caption(proc_note)
                 plt.clf()
-                
+
                 if model_after is not None:
                     st.write("### Refitted QQ Plot")
                     influence = model_after.get_influence()
                     std_residuals = pd.Series(influence.resid_studentized_internal)
                     plot_data = std_residuals
                     caption_text = ""
-    
+
                     if len(std_residuals) > 5000:
                         plot_data = std_residuals.sample(5000, random_state=42)  # Sample to avoid performance issues
                         caption_text = f"Note: Due to a large dataset, only a 5000 points (out of {len(std_residuals):,}) are plotted for efficiency."
-    
+
                     fig_qq = plt.figure()
                     ax_qq = fig_qq.add_subplot(111)
-    
+
                     sm.qqplot(plot_data, line='45', ax=ax_qq, alpha=0.2, markersize=4, marker='o')
                     plt.title("QQ Plot of Standardized Residuals")
                     plt.ylabel("Standardized Residuals (Z-Score)")
                     plt.xlabel("Theoretical Quantiles")
-    
+
                     st.pyplot(fig_qq)
                     if caption_text:
                         st.caption(caption_text)
-    
+
                     plt.clf()
 
-                with rfcol2:
+            with rfcol2:
+                if model_after is not None:
                     st.write("### Refitted Data Histogram with KDE")
                     resid_series = model_after.resid
                     resid_note = None
