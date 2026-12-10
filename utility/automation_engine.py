@@ -337,6 +337,16 @@ def collapse_to_per_visitor(df: "pd.DataFrame", kpi: str = "purchase_revenue") -
     )
 
 
+def central_percentile_label(percentile: int) -> str:
+    """UI label for the winsorizing percentile option.
+
+    The value maps to FOE's "Central Percentile": the central share of the
+    non-zero values that is kept, e.g. 99 caps at the 0.5th and 99.5th
+    percentiles (not at the 99th).
+    """
+    return f"Keep central {percentile}%"
+
+
 def winsorize_continuous_data(
     df: "pd.DataFrame",
     kpi: str,
@@ -372,7 +382,10 @@ def winsorize_continuous_data(
         percentile = percentile or 95
         lower_p = (100.0 - percentile) / 2.0
         foe_method, param = "Central Percentile", float(percentile)
-        description = f"the {lower_p:.1f}th and {100.0 - lower_p:.1f}th percentiles (non-zero rows)"
+        description = (
+            f"{central_percentile_label(percentile).lower()}: the {lower_p:.1f}th and "
+            f"{100.0 - lower_p:.1f}th percentiles (non-zero rows)"
+        )
 
     clipped, lower_cap, upper_cap = ContinuousMetricEngine.winsorize_series(
         df_copy[kpi], method=foe_method, param=param, exclude_zeros=True,
@@ -400,11 +413,13 @@ def run_continuous_analysis(
 ) -> dict:
     """
     Runs the FOE ContinuousMetricEngine on row-level revenue data via the
-    Gamma / two-part likelihood-ratio path (rather than the generic heuristic
-    decision tree), since revenue is non-negative and right-skewed — the
-    Gamma family models that shape directly instead of picking a generic test
-    via a normality/variance decision tree. Also computes a revenue-impact
-    projection.
+    Gamma route (rather than the generic heuristic decision tree), since
+    revenue is non-negative and right-skewed. The main result (p_value /
+    is_significant) is FOE's Wald test of equal means in a Gamma GLM (per
+    visitor: conversion x spend). The returned distribution_* fields are the
+    secondary likelihood-ratio test on shape and scale: it only says the
+    distributions differ and is never used for significance or the business
+    case. Also computes a revenue-impact projection.
 
     automation.py's continuous fetch always uses the "all_users" (LEFT JOIN)
     query mode, so every exposed visitor gets at least one row, non-buyers as
@@ -432,9 +447,9 @@ def run_continuous_analysis(
     rate (n orders / total visitors); a repeat purchaser's extra rows must not
     inflate it.
 
-    Always two-sided, with no tail parameter: the likelihood-ratio test
-    compares whole revenue distributions (conversion, order-value level and
-    spread), so "significant" has no single direction. The business-case CI
+    Always two-sided, with no tail parameter: FOE's Wald test of means is a
+    chi-squared test (variants - 1 df), so "significant" has no single
+    direction; the direction comes from the group means. The business-case CI
     is two-sided too, so it agrees with the test.
     """
     alternative = AlternativeHypothesis.TWO_SIDED
@@ -490,6 +505,9 @@ def run_continuous_analysis(
         alpha=alpha,
         alternative=alternative,
         projection_period=projection_days,
+        # Two variants: the test of means decides. Never
+        # result.distribution_is_significant (a shape/spread difference at
+        # equal means is not a revenue effect).
         significance_by_variant={variation_label: result.is_significant},
     )
     monetary = next(
@@ -523,6 +541,13 @@ def run_continuous_analysis(
         "projection_days": projection_days,
         "winsorize_info": winsorize_info,
         "decision_risk": decision_risk,
+        # Secondary: whether the revenue distributions differ in shape or
+        # spread. Context only; never a winner.
+        "distribution_test_name": result.distribution_test_name,
+        "distribution_p_value": result.distribution_p_value,
+        "distribution_is_significant": result.distribution_is_significant,
+        "gof_p_values": result.gof_p_values,
+        "warnings": list(result.warnings),
     }
 
 
