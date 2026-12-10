@@ -14,7 +14,7 @@ from foe.core.models import (
     ContinuousApproach,
     ContinuousMetricConfig,
 )
-from utility.automation_engine import winsorize_continuous_data
+from utility.automation_engine import central_percentile_label, winsorize_continuous_data
 from utility.numeric_parsing import parse_numeric_column
 
 st.set_page_config(
@@ -38,14 +38,14 @@ def render_documentation():
         * **The Branches:**
             * *Negative Binomial Regression:* Used when the KPI is a discrete count metric (handles overdispersion natively via its dispersion parameter α).
             * *Standard ANOVA:* Used when data is normal and variances are equal.
-            * *Welch's ANOVA:* Used when data is normal but variances are unequal.
-            * *Kruskal-Wallis / Mann-Whitney:* Non-parametric alternatives used when data is non-normal.
+            * *Welch's ANOVA:* Used when variances are unequal, and also when data is **not normal**. Welch's ANOVA compares **means**; it only needs the group *averages* to be roughly normal, which holds at realistic sample sizes even for skewed revenue.
+            * *Distribution test (non-normal data):* Mann-Whitney U (2 variants) or Kruskal-Wallis (3+) is reported next to Welch's ANOVA. These rank tests ask whether values in one variant *tend to be larger*, not whether its average is higher, so they never name a winner. Below 20 rows (too few to test normality), the rank test is the main test.
 
-        ### 2. The Gamma Model (MLE)
+        ### 2. The Gamma Model
         Specifically designed for continuous, strictly positive, and right-skewed data (like **Revenue**). Discrete count metrics (e.g. items or tickets per buyer) are handled by the Heuristic path's count-data gate instead — see below.
-        * It fits a Gamma distribution to each variant using **Maximum Likelihood Estimation (MLE)**.
+        * The main result is a **Wald test of equal means** in a Gamma GLM (log link, one shared dispersion). Per visitor, the mean is conversion × spend (two-part hurdle).
         * The probability density function used is: $$f(x; k, \theta) = \frac{x^{k-1} e^{-x/\theta}}{\theta^k \Gamma(k)}$$
-        * It compares models using a **Likelihood Ratio Test (LRT)** to determine if the differences in means are statistically significant.
+        * A secondary **distribution test** (a Likelihood Ratio Test that gives every variant its own Gamma shape and scale) says whether the revenue distributions differ in shape or spread. It can be significant at identical averages, so it never names a winner.
         """)
 
     # --- Expander 2: Analysis unit (per visitor vs per transaction) ---
@@ -71,8 +71,9 @@ def render_documentation():
           captures both *more people buying* and *buyers buying/spending more*.
         * Gamma path: a **two-part (hurdle) model** — a Bernoulli component for the
           probability of converting, multiplied by a Gamma component for the value of
-          those who do. The log-likelihoods of both parts are added, and the Likelihood
-          Ratio Test uses the combined model. This is how the Gamma approach is made to
+          those who do. The test of means compares conversion × spend per variant (the
+          two parts combined by the delta method); the distribution test adds the
+          log-likelihoods of both parts. This is how the Gamma approach is made to
           *accept zeros* instead of dropping them.
 
         **Note:** the per-visitor option needs zero-value rows in your file (the
@@ -96,14 +97,15 @@ def render_documentation():
         Before running tests, you can choose how to handle extreme values. Zero-value rows
         (non-converting visitors) are never treated as outliers and are never capped.
         * **None:** Keep all data points as-is. Outliers (at 5 standard deviations) are still detected and reported.
-        * **Capping (Winsorization):** Replaces values outside mean ± $n$ standard deviations, or outside the central $n$% of values (e.g. 95 → the 2.5th and 97.5th percentiles), with that bound. The bounds come from the non-zero rows. This reduces noise without losing sample size.
+        * **Capping (Winsorization):** Replaces values outside mean ± $n$ standard deviations, or outside the central $n$% of values ("Keep central 95%" → caps at the 2.5th and 97.5th percentiles), with that bound. The bounds come from the non-zero rows. This reduces noise without losing sample size.
         * **Log Transform:** Tests $\log(1 + x)$ instead of the raw values.
         * **Removal:** Entirely deletes rows flagged as outliers. Up to 10,000 non-zero rows, a row is flagged by an OLS influence check (studentized residual, leverage or DFFITS beyond the threshold); above that, by each variant's mean ± $n$ standard deviations. With the Percentile method, removal uses a 5 standard deviation threshold. Use this if you suspect outliers are tracking errors.
 
         ### Control Variant
         The control you select is the baseline for the business case and for the post-hoc
         comparisons of the Gamma and Negative Binomial tests (each variant against the control).
-        The Tukey, Games-Howell and Dunn post-hocs compare all pairs and don't use it.
+        The Tukey and Games-Howell post-hocs (and Dunn, when a rank test is the main test)
+        compare all pairs and don't use it.
 
         ### Choosing an Approach
         * Use **Heuristic (Auto-detect)** for metrics that can contain negative values (i.e. profit), or discrete count metrics (i.e. items/tickets per buyer) — the count-data gate inside this path routes those automatically to Negative Binomial regression.
@@ -114,40 +116,37 @@ def render_documentation():
     with st.expander("How to read the results"):
         st.markdown(r"""
         ### 1. The P-Value
-        The end statistic. We typically use a threshold of **0.05**.
-        * **p < 0.05:** Significant result. There is a less than 5% chance the observed difference happened by random noise.
-        * **p ≥ 0.05:** Not significant. We fail to reject the null hypothesis; the variants behave similarly.
+        The end statistic, always from a **test of means** (except for the small-sample rank-test fallback). We typically use a threshold of **0.05**.
+        * **p < 0.05:** Significant result. The averages differ by more than random noise would plausibly produce; the conclusion names the variant with the highest mean.
+        * **p ≥ 0.05:** Not significant. We fail to reject the null hypothesis that the averages are equal.
 
-        ### 2. Effect Size
-        While the p-value tells you *if* there is a difference, the effect size tells you *how much it matters*. 
+        ### 2. Distribution Test (secondary)
+        On the Gamma route and for non-normal data on the Heuristic route, a second test is shown: does the **shape or spread** of the values differ between variants? A variant with more small orders *and* more very large ones can differ here while having the same average. A significant distribution test alone **never makes a variant a winner** — it is context, not a result.
+
+        ### 3. Effect Size
+        While the p-value tells you *if* there is a difference, the effect size tells you *how much it matters*.
         * For Standard ANOVA, we report **Eta-Squared** (between-group share of the total variance); for Welch's ANOVA, **Partial Eta-Squared** (the same quantity in a one-way design).
-        * For Kruskal-Wallis, we report **Eta-squared_H**, clamped at 0 (no effect).
-        * For Mann-Whitney U, we report the **Rank-Biserial Correlation**; positive means the second variant (in alphabetical order) tends to be higher.
+        * For the rank-based distribution test: **Eta-squared_H** (Kruskal-Wallis, clamped at 0) or the **Rank-Biserial Correlation** (Mann-Whitney U; positive means the second variant, in alphabetical order, tends to be higher).
         * For Negative Binomial regression, we report the dispersion parameter **α** and defer to the relative lift in means for practical magnitude. The Gamma test has no effect size; use the business case or the relative lift.
 
-        ### 3. Post-Hoc Analysis
+        ### 4. Post-Hoc Analysis
         If you have more than two groups and the main test is significant, look at the **Post-Hoc** table.
-        * After ANOVA (**Tukey HSD**), Welch's ANOVA (**Games-Howell**) or Kruskal-Wallis (**Dunn**, Bonferroni), every pair is compared. **"X vs Y"** reads as X minus Y; Tukey and Games-Howell also show the mean difference with its confidence interval.
-        * After the Gamma or Negative Binomial test, each variant is compared against the control you selected, with pairwise Likelihood Ratio Tests and a Bonferroni correction.
+        * After ANOVA (**Tukey HSD**) or Welch's ANOVA (**Games-Howell**), every pair is compared. **"X vs Y"** reads as X minus Y, with the mean difference and its confidence interval. (When a rank test is the main test, **Dunn**, Bonferroni, is used.)
+        * After the Gamma test, each variant is compared against the control you selected with a pairwise **Wald z-test of means** (Bonferroni); a positive z means the variant's mean is higher. After the Negative Binomial test, pairwise Likelihood Ratio Tests against the control (Bonferroni).
         * The corrections prevent "p-hacking" or false positives that occur when running multiple simultaneous tests.
         * If a model can't be fitted (e.g. too few positive values in a variant), the test is treated as not significant (p = 1) and a warning explains why.
-        
-        ### 4. Gamma GLM Specifics
-        When using the Gamma approach, the output focuses on **Model Fit** rather than variance:
-        
-        * **Log-Likelihood:** This represents how well the Gamma distribution fits your data. Higher (less negative) values indicate a better fit.
-        * **Deviance:** A measure of the error in the model. When comparing variants, we look for a significant reduction in deviance.
-        * **Likelihood Ratio Test (LRT):** This is the p-value source for Gamma. It tests the "Null Model" (one mean for all variants) against the "Alternative Model" (separate means for each variant). 
-            * If **p < 0.05**, we conclude that at least one variant's mean is statistically different from the others under the Gamma assumption.
-            * For **per-visitor** analysis the model is the two-part hurdle (Bernoulli × Gamma), so each variant carries one extra parameter (the conversion rate) and the test has correspondingly more degrees of freedom.
-        * **Scale Parameter ($\theta$):** Indicates the "spread" or "dispersion" of the revenue. High scale parameters often point to high-variance "Whale" customers in revenue data.
+
+        ### 5. Gamma GLM Specifics
+        * **Wald test of means:** the main p-value. It compares the variant means in a Gamma GLM with a log link and one shared dispersion (estimated from the data, as in R's `glm(family = Gamma(link = "log"))`). For **per-visitor** analysis the mean is conversion rate × spend per buyer.
+        * **Distribution test (Likelihood Ratio Test):** gives every variant its own Gamma shape and scale (and conversion rate, per visitor). It is significant when the shape or spread differs, even at equal averages.
+        * **Goodness of fit:** a Kolmogorov-Smirnov p-value per variant (20+ positive values) of its values against its own fitted Gamma. A low value (< 0.05) means the Gamma curve fits poorly; the distribution test is sensitive to that, the test of means is not.
 
         ### 5. Negative Binomial Specifics
         Used automatically for discrete count KPIs (e.g. items or tickets per buyer) inside the Heuristic path:
 
         * **Why not a regular z-test/ANOVA:** Count metrics are typically overdispersed (variance > mean) and, when conditioned on buyers, can have a mean above 1 — the binomial `p(1-p)` variance formula and continuous-data assumptions don't apply.
         * **Dispersion parameter (α):** Estimated directly from the data. Higher α indicates more overdispersion relative to a Poisson model.
-        * **Likelihood Ratio Test (LRT):** Compares a Null model (one mean for all variants) against an Alternative model (separate means per variant), same logic as the Gamma LRT.
+        * **Likelihood Ratio Test (LRT):** Compares a Null model (one mean for all variants) against an Alternative model (separate means per variant).
         * **Post-Hoc:** Pairwise Negative Binomial LRTs against a chosen control, Bonferroni-corrected.
         """)
     st.write("---")
@@ -236,31 +235,49 @@ NB_TEST = "Negative Binomial Regression (LRT)"
 # Why FOE picked each test, keyed by ContinuousMetricResult.test_name.
 TEST_REASONS = {
     "Standard ANOVA": "Residuals are normal and variances are homogeneous.",
+    # Welch's ANOVA is chosen for two reasons; see _test_reason().
     "Welch's ANOVA": "Residuals are normal, but variances are heterogeneous. Welch's is robust to unequal variances.",
-    "Kruskal-Wallis": "Data is not normally distributed; non-parametric test suitable for 3+ groups.",
-    "Mann-Whitney U": "Data is not normally distributed (Non-parametric alternative to ANOVA).",
+    # Rank tests are the main test only in FOE's fallback (fewer than 20 rows,
+    # or Welch's ANOVA could not be computed); otherwise they are the
+    # distribution test. FOE adds a warning explaining the fallback.
+    "Kruskal-Wallis": "Fallback rank test (3+ groups): compares typical values, not means.",
+    "Mann-Whitney U": "Fallback rank test (2 groups): compares typical values, not means.",
     NB_TEST: (
         "KPI is a discrete, non-negative count metric — Negative Binomial models the "
         "mean-variance relationship natively (including overdispersion) rather than "
         "assuming a continuous or bounded-proportion distribution."
     ),
-    "Gamma GLM (Likelihood Ratio Test)": (
-        "Gamma GLM selected. A Gamma model per variant is compared against one shared "
-        "Gamma model with a Likelihood Ratio Test."
+    "Gamma GLM (Wald test of means)": (
+        "Gamma GLM selected. The variant means are compared in a Gamma GLM with a "
+        "log link and one shared dispersion (Wald test)."
     ),
-    "Two-Part Hurdle (Likelihood Ratio Test)": (
-        "Gamma GLM selected with per-visitor analysis. A two-part model per variant "
-        "(Bernoulli for converting × Gamma for the value of converters) is compared "
-        "against one shared model with a Likelihood Ratio Test."
+    "Two-Part Hurdle (Wald test of means)": (
+        "Gamma GLM selected with per-visitor analysis. The mean per visitor "
+        "(conversion rate × spend per buyer, from a Bernoulli × Gamma two-part model) "
+        "is compared across variants with a Wald test."
     ),
 }
+
+WELCH_NON_NORMAL_REASON = (
+    "Residuals are not normal. Welch's ANOVA still compares means reliably here, "
+    "because it needs the group averages (not the individual values) to be roughly "
+    "normal. A rank test is reported below as the distribution test."
+)
 
 STAT_LABELS = {
     "F": "F-statistic",
     "H": "H-statistic",
     "U": "U-statistic",
     "LR": "Likelihood Ratio Statistic",
+    "Wald": "Wald statistic (χ²)",
 }
+
+
+def _test_reason(result):
+    """Why FOE picked the main test; Welch's ANOVA depends on is_normal."""
+    if result.test_name == "Welch's ANOVA" and result.is_normal is False:
+        return WELCH_NON_NORMAL_REASON
+    return TEST_REASONS.get(result.test_name)
 
 EFFECT_LABELS = {
     "eta_squared": "Eta-Squared",
@@ -280,7 +297,10 @@ def _posthoc_table(posthoc):
     """One row per PairwiseComparisonResult; 'X vs Y' means X minus Y."""
     adjustment = ADJUSTMENT_LABELS.get(posthoc[0].adjustment, posthoc[0].adjustment)
     stat_name = posthoc[0].statistic_name
-    has_ci = any(r.mean_diff is not None for r in posthoc)
+    # The Gamma Wald post-hoc fills mean_diff without a CI, so the two are
+    # checked separately.
+    has_diff = any(r.mean_diff is not None for r in posthoc)
+    has_ci = any(r.ci_low is not None and r.ci_high is not None for r in posthoc)
     rows = []
     for r in posthoc:
         row = {"Comparison": r.comparison, f"Statistic ({stat_name})": round(r.statistic, 4)}
@@ -289,17 +309,23 @@ def _posthoc_table(posthoc):
             # only Bonferroni has a separate raw p-value worth showing.
             row["p-value"] = round(r.p_value, 4)
         row[f"p-adj ({adjustment})"] = round(r.p_adj, 4)
+        if has_diff:
+            row["Mean diff (X − Y)"] = round(r.mean_diff, 4) if r.mean_diff is not None else None
         if has_ci:
-            row["Mean diff (X − Y)"] = round(r.mean_diff, 4)
-            row["CI low"] = round(r.ci_low, 4)
-            row["CI high"] = round(r.ci_high, 4)
+            row["CI low"] = round(r.ci_low, 4) if r.ci_low is not None else None
+            row["CI high"] = round(r.ci_high, 4) if r.ci_high is not None else None
         row["Significant"] = "✅" if r.is_significant else "❌"
         rows.append(row)
     return pd.DataFrame(rows)
 
 
 def _significance_vs_control(result, control, labels):
-    """Per-challenger significance against the control, for the business case."""
+    """Per-challenger significance against the control, for the business case.
+
+    Always from the test of means (result.is_significant, or the post-hoc's
+    per-pair is_significant), never from distribution_is_significant: a
+    distribution difference at equal means is not a revenue effect.
+    """
     if len(labels) == 2:
         return {label: result.is_significant for label in labels if label != control}
     significance = {}
@@ -308,6 +334,46 @@ def _significance_vs_control(result, control, labels):
             other = r.group_b if r.group_a == control else r.group_a
             significance[other] = r.is_significant
     return significance
+
+
+def _render_distribution_test(result, labels):
+    """Secondary line: the distribution test and, on the Gamma route, the fit.
+
+    The distribution test only says whether the values are distributed
+    differently (shape, spread, typical values). It is never a winner.
+    """
+    if result.distribution_test_name:
+        st.write(f"**Distribution test (secondary): {result.distribution_test_name}**")
+        parts = []
+        if result.distribution_test_statistic is not None:
+            parts.append(f"statistic = {result.distribution_test_statistic:.4f}")
+        if result.distribution_p_value is not None:
+            parts.append(f"p-value = {result.distribution_p_value:.4g}")
+        if result.distribution_effect_size is not None:
+            name = EFFECT_LABELS.get(result.distribution_effect_size_name,
+                                     result.distribution_effect_size_name)
+            parts.append(f"{name} = {result.distribution_effect_size:.4f}")
+        if parts:
+            st.write("* " + ", ".join(parts))
+        if result.distribution_is_significant and not result.is_significant:
+            st.caption(
+                "The distributions differ (shape, spread or typical values), but the "
+                "means do not differ significantly. This is not a winner: no variant "
+                "changes the average."
+            )
+        else:
+            st.caption(
+                "Says only whether the values are distributed differently (shape, spread "
+                "or typical values). It does not test the means and never names a winner."
+            )
+        if result.distribution_effect_size_name == "rank_biserial" and len(labels) == 2:
+            st.caption(f"Rank-biserial: positive values mean '{labels[1]}' tends to be "
+                       f"higher than '{labels[0]}'.")
+
+    if result.gof_p_values:
+        fit = ", ".join(f"'{k}': p = {v:.4g}" for k, v in result.gof_p_values.items())
+        # FOE adds a warning (shown below) when any p < 0.05.
+        st.write(f"* Gamma goodness of fit (Kolmogorov-Smirnov): {fit}")
 
 
 def perform_stat_tests_and_conclusions(
@@ -378,7 +444,7 @@ def perform_stat_tests_and_conclusions(
             else:
                 st.caption(
                     "Fewer than 20 residuals — too few for a reliable omnibus "
-                    "normality test; defaulting to non-parametric handling."
+                    "normality test; a rank test is used as the main test."
                 )
 
             st.write("**Homogeneity of Variance (Levene's Test):**")
@@ -397,7 +463,7 @@ def perform_stat_tests_and_conclusions(
     # --- 2. Main Statistical Test ---
     st.write("### 2. Main Comparison Test")
     st.info(f"**Test Chosen:** {result.test_name}")
-    reason = TEST_REASONS.get(result.test_name)
+    reason = _test_reason(result)
     if reason:
         st.markdown(f"_Reason: {reason}_")
 
@@ -420,6 +486,8 @@ def perform_stat_tests_and_conclusions(
         elif result.effect_size_name == "eta_squared_h":
             st.caption("Clamped at 0: values below 0 mean no effect.")
 
+    _render_distribution_test(result, labels)
+
     for warning in result.warnings:
         st.warning(warning)
 
@@ -428,10 +496,15 @@ def perform_stat_tests_and_conclusions(
     posthoc = result.posthoc_results
     if posthoc:
         st.info(f"**Post-Hoc Test ({result.posthoc_test_name}):**")
-        if posthoc[0].statistic_name == "LR":
+        if "vs control" in (result.posthoc_test_name or ""):
+            if posthoc[0].statistic_name == "z":
+                how = ("a pairwise Wald z-test of means (positive z: the variant's mean is "
+                       "higher than the control's)")
+            else:
+                how = "a pairwise Likelihood Ratio Test"
             st.markdown(f"_Reason: the global test was significant. Each treatment variant is "
-                        f"compared against the control **'{control}'** with a pairwise Likelihood "
-                        f"Ratio Test, Bonferroni-corrected._")
+                        f"compared against the control **'{control}'** with {how}, "
+                        f"Bonferroni-corrected._")
         else:
             st.markdown("_Reason: the global test was significant. Every pair of variants is "
                         "compared to identify which specific groups differ. **'X vs Y'** "
@@ -544,7 +617,16 @@ def perform_stat_tests_and_conclusions(
                 st.write("No post-hoc comparisons were available; see the warnings above.")
 
         elif num_groups == 2:
-            st.write(f"The difference between the two groups ('{labels[0]}' and '{labels[1]}') is statistically significant.")
+            means = {row[GROUP_COL]: row["mean"] for row in result.summary_stats}
+            if result.test_name in ("Mann-Whitney U", "Kruskal-Wallis"):
+                # Rank-test fallback: compares typical values, not means.
+                st.write(f"Values in '{labels[0]}' and '{labels[1]}' differ significantly, "
+                         "but this rank test does not compare averages, so no variant "
+                         "can be named as having the higher mean.")
+            else:
+                best = max(means, key=means.get)
+                st.write(f"The means of '{labels[0]}' and '{labels[1]}' differ significantly; "
+                         f"**'{best}'** has the higher mean ({means[best]:.4f}).")
 
         # Effect Size Guidance
         if effect_size is not None:
@@ -560,6 +642,13 @@ def perform_stat_tests_and_conclusions(
         else:
             st.write("_The observed differences are likely due to chance. Consider calculating the effect size if understanding the magnitude of non-significant differences is important._")
         st.markdown("_If a meaningful difference was expected, potential reasons include insufficient data (low power) or a truly small effect. Consider effect size and sample size._")
+        if result.distribution_is_significant:
+            st.warning(
+                f"The distribution test ({result.distribution_test_name}, "
+                f"p = {result.distribution_p_value:.4g}) is significant: the variants' values "
+                "are distributed differently (shape, spread or typical values). The means do "
+                "not differ significantly, so **no winner can be named**."
+            )
 
     st.write("---")
 
@@ -713,8 +802,8 @@ def run():
             help=(
                 "Used as the baseline for the post-hoc comparisons of the Gamma and "
                 "Negative Binomial tests (3+ variants) and for the business case. "
-                "The Tukey, Games-Howell and Dunn post-hocs compare all pairs and "
-                "don't need a control."
+                "The Tukey and Games-Howell post-hocs (and Dunn, in the small-sample "
+                "rank-test fallback) compare all pairs and don't need a control."
             ),
         )
 
@@ -810,7 +899,12 @@ def run():
             if method == 'Standard Deviation':
                 outlier_stdev = st.selectbox("How many standard deviations define an outlier?", [2, 3, 4, 5])
             elif method == 'Percentile':
-                percentile = st.selectbox("Select percentile for Winsorization:", [90, 95, 99])
+                percentile = st.selectbox(
+                    "Share of values to keep (Winsorization):", [90, 95, 99],
+                    format_func=central_percentile_label,
+                    help="Caps the values outside the central share, e.g. 'Keep central 99%' "
+                         "caps at the 0.5th and 99.5th percentiles of the non-zero rows.",
+                )
 
         # Detection threshold: the chosen SD count, else a default of 5 SD
         # (for reporting under None / Log Transform / Percentile, and for

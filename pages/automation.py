@@ -44,6 +44,7 @@ from utility.automation_engine import (
     FIELD_LABELS,
     MONETARY_METHOD_NOTES,
     MONETARY_METHOD_GUIDANCE,
+    central_percentile_label,
     run_frequentist_analysis,
     run_bayesian_analysis,
     run_continuous_analysis,
@@ -813,8 +814,14 @@ def _render_stage_configure():
                         winsorize_percentile = None
                     else:
                         winsorize_percentile = st.selectbox(
-                            "Percentile", [90, 95, 99], index=1,
+                            "Share of values to keep", [90, 95, 99], index=1,
+                            format_func=central_percentile_label,
                             key="auto_continuous_winsorize_percentile",
+                            help=(
+                                "Caps the values outside the central share, e.g. 'Keep "
+                                "central 99%' caps at the 0.5th and 99.5th percentiles of "
+                                "the non-zero rows."
+                            ),
                         )
                         winsorize_stdev = None
             else:
@@ -1149,8 +1156,26 @@ def _render_stage_results():
         st.markdown(f"### Continuous ({mode_label}){_revenue_tag('continuous')}")
         c1, c2, c3 = st.columns(3)
         c1.metric("Test used", cont["test_name"])
-        c2.metric("P-value", f"{cont['p_value']:.4f}")
+        c2.metric("P-value (test of means)", f"{cont['p_value']:.4f}")
         c3.metric("Significant?", "Yes" if cont["is_significant"] else "No")
+        if cont.get("distribution_test_name") and cont.get("distribution_p_value") is not None:
+            differ = "differ" if cont.get("distribution_is_significant") else "do not differ significantly"
+            st.caption(
+                f"Distribution test (secondary): {cont['distribution_test_name']}, "
+                f"p = {cont['distribution_p_value']:.4f} — the revenue distributions {differ} "
+                "in shape or spread. This never names a winner."
+            )
+            if cont.get("distribution_is_significant") and not cont["is_significant"]:
+                st.warning(
+                    "The revenue distributions differ in shape or spread, but the means do "
+                    "not differ significantly: no variant changes the average, so there is "
+                    "no winner."
+                )
+        if cont.get("gof_p_values"):
+            fit = ", ".join(f"{k}: p = {v:.4f}" for k, v in cont["gof_p_values"].items())
+            st.caption(f"Gamma goodness of fit (Kolmogorov-Smirnov): {fit}")
+        for warning in cont.get("warnings", []):
+            st.warning(warning)
         ci_low, ci_high = cont["effect_on_revenue_ci"]
         st.metric(
             f"Effect on revenue ({cont['projection_days']}d)",

@@ -1,0 +1,326 @@
+"""
+pages/user_level_analysis.py against FOE's continuous routes (FOE PRs #48, #49).
+
+The scenarios mirror FOE's tests/test_continuous.py, but assert on what the
+page shows and passes on: the test of means is the main result, the
+distribution test is a secondary line that never names a winner, and the
+business case takes its significance from the test of means only.
+"""
+
+import io
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import pages.user_level_analysis as ula
+from conftest import GROUP_COL, gamma_with_mean, make_df, per_visitor
+from foe.continuous import ContinuousMetricEngine
+from foe.core.models import (
+    AnalysisUnit,
+    ContinuousApproach,
+    ContinuousMetricConfig,
+    PairwiseComparisonResult,
+)
+
+KPI = "purchase_revenue"
+GAMMA = "Gamma GLM (Best for Revenue)"
+HEURISTIC = "Heuristic (Auto-detect)"
+OLD_WORDING = ("Likelihood Ratio Test)", "non-parametric", "Non-parametric", "winning group")
+
+
+@pytest.fixture
+def business_case_spy(monkeypatch):
+    """Captures the kwargs the page passes to run_business_case."""
+    calls = []
+    real = ContinuousMetricEngine.run_business_case
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ContinuousMetricEngine, "run_business_case", staticmethod(spy))
+    return calls
+
+
+def render(df, approach, unit="per_transaction", control="A", **kwargs):
+    ula.perform_stat_tests_and_conclusions(
+        df, KPI, approach, unit=unit, control_label=control, **kwargs
+    )
+
+
+def posthoc_table(st_log):
+    tables = [d for d in st_log.dataframes() if "Comparison" in d.columns]
+    assert len(tables) == 1, "expected one post-hoc table"
+    return tables[0]
+
+
+def assert_no_old_wording(st_log):
+    text = st_log.texts()
+    for phrase in OLD_WORDING:
+        assert phrase not in text, phrase
+
+
+# ---------------------------------------------------------------------------
+# Gamma route
+# ---------------------------------------------------------------------------
+
+def test_gamma_equal_means_different_shapes_shows_no_winner(st_log, business_case_spy):
+    """The bug report: same AOV, different spread (k = 1.4 vs 0.9)."""
+    rng = np.random.default_rng(7)
+    df = make_df({"A": gamma_with_mean(rng, 1.4, 120.0, 3000),
+                  "B": gamma_with_mean(rng, 0.9, 120.0, 3000)})
+    render(df, GAMMA, include_business_case=True, test_duration_days=14,
+           visitor_counts={"A": 100_000, "B": 100_000})
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Gamma GLM (Wald test of means)" in text
+    assert "Wald statistic (χ²)" in text
+    assert "Distribution test (secondary): Gamma distribution test" in text
+    assert "means do not differ significantly" in text
+    assert "no winner can be named" in text
+    assert "has the higher mean" not in text
+    assert "No statistically significant difference" in text
+    assert_no_old_wording(st_log)
+    # The distribution test is significant, but the business case must not
+    # inherit that.
+    assert business_case_spy[0]["significance_by_variant"] == {"B": False}
+
+
+def test_gamma_per_visitor_equal_means_shows_no_winner(st_log, business_case_spy):
+    rng = np.random.default_rng(8)
+    df = make_df({"A": per_visitor(rng, 1.4), "B": per_visitor(rng, 0.9)})
+    render(df, GAMMA, unit="per_visitor", include_business_case=True, test_duration_days=14)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Two-Part Hurdle (Wald test of means)" in text
+    assert "Distribution test (secondary): Two-Part Hurdle distribution test" in text
+    assert "no winner can be named" in text
+    assert business_case_spy[0]["significance_by_variant"] == {"B": False}
+
+
+def test_gamma_mean_shift_names_the_higher_mean(st_log, business_case_spy):
+    rng = np.random.default_rng(9)
+    df = make_df({"A": rng.gamma(2.0, 25.0, 1500), "B": rng.gamma(2.0, 30.0, 1500)})
+    render(df, GAMMA, include_business_case=True, test_duration_days=14,
+           visitor_counts={"A": 50_000, "B": 50_000})
+
+    text = st_log.texts()
+    assert "A statistically significant difference was detected" in text
+    assert "**'B'** has the higher mean" in text
+    assert "no winner" not in text
+    assert business_case_spy[0]["significance_by_variant"] == {"B": True}
+
+
+def test_gamma_three_variants_posthoc_table_has_mean_diff_without_ci(st_log, business_case_spy):
+    """The Wald z post-hoc fills mean_diff but no CI; the table must not crash."""
+    rng = np.random.default_rng(11)
+    df = make_df({"A": rng.gamma(2.0, 50.0, 400),
+                  "B": rng.gamma(2.0, 50.0, 400),
+                  "C": rng.gamma(2.0, 75.0, 400)})
+    render(df, GAMMA, include_business_case=True, test_duration_days=14,
+           visitor_counts={"A": 5000, "B": 5000, "C": 5000})
+
+    text = st_log.texts()
+    assert "Gamma GLM Wald test of means vs control (Bonferroni)" in text
+    assert "pairwise Wald z-test of means" in text
+    table = posthoc_table(st_log)
+    assert "Statistic (z)" in table.columns
+    assert "Mean diff (X − Y)" in table.columns
+    assert "CI low" not in table.columns
+    assert table["Mean diff (X − Y)"].notna().all()
+
+    # Business case significance comes from the post-hoc, per variant.
+    result = ContinuousMetricEngine.run_comparison_suite(df, ContinuousMetricConfig(
+        kpi=KPI, approach=ContinuousApproach.GAMMA_GLM, control_label="A"))
+    expected = {r.group_a: r.is_significant for r in result.posthoc_results}
+    assert expected["C"] is True
+    assert business_case_spy[0]["significance_by_variant"] == expected
+
+
+def test_gamma_poor_fit_shows_goodness_of_fit_and_foe_warning(st_log):
+    rng = np.random.default_rng(12)
+    # Bimodal order values: a Gamma fits them badly.
+    bimodal = lambda: np.concatenate([rng.normal(20, 2, 300), rng.normal(200, 10, 300)])
+    df = make_df({"A": np.abs(bimodal()), "B": np.abs(bimodal())})
+    render(df, GAMMA)
+
+    assert "Gamma goodness of fit (Kolmogorov-Smirnov)" in st_log.texts("write")
+    assert "fits the positive values poorly" in st_log.texts("warning")
+
+
+# ---------------------------------------------------------------------------
+# Decision-tree (heuristic) route
+# ---------------------------------------------------------------------------
+
+def test_heuristic_non_normal_uses_welch_with_rank_test_as_distribution_test(st_log):
+    rng = np.random.default_rng(0)
+    df = make_df({"A": rng.exponential(20, 200), "B": rng.exponential(30, 200)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Welch's ANOVA" in text
+    assert "Residuals are not normal" in text           # reason depends on is_normal
+    assert "F-statistic" in text
+    assert "Partial Eta-Squared" in text
+    assert "Distribution test (secondary): Mann-Whitney U" in text
+    assert "Rank-Biserial Correlation" in text
+    assert "**'B'** has the higher mean" in text
+    assert_no_old_wording(st_log)
+
+
+def test_heuristic_normal_heterogeneous_welch_keeps_the_normal_reason(st_log):
+    # FOE's fixture: normal residuals (p ~ 0.68), Levene p ~ 1e-13.
+    rng = np.random.default_rng(15)
+    df = make_df({"A": rng.normal(100, 10, 500), "B": rng.normal(100, 15, 500)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Welch's ANOVA" in text
+    assert "Residuals are normal, but variances are heterogeneous" in text
+    assert "Distribution test (secondary)" not in text
+
+
+def test_heuristic_non_normal_three_groups_uses_games_howell(st_log):
+    rng = np.random.default_rng(0)
+    df = make_df({"A": rng.exponential(20, 200), "B": rng.exponential(20, 200),
+                  "C": rng.exponential(35, 200)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "Distribution test (secondary): Kruskal-Wallis" in text
+    assert "Eta-squared_H" in text
+    assert "Post-Hoc Test (Games-Howell)" in text
+    assert "Dunn" not in text.replace("and Dunn", "")
+
+
+def test_heuristic_equal_means_different_shapes_shows_no_winner(st_log):
+    rng = np.random.default_rng(1)
+
+    def with_mean(shape, n):
+        x = rng.gamma(shape, 100.0 / shape, n)
+        return x * (100.0 / x.mean())
+
+    df = make_df({"A": with_mean(3.0, 3000), "B": with_mean(0.7, 3000)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Welch's ANOVA" in text
+    assert "Distribution test (secondary): Mann-Whitney U" in text
+    assert "no winner can be named" in text
+    assert "has the higher mean" not in text
+
+
+def test_heuristic_small_sample_keeps_rank_test_as_main_test(st_log):
+    rng = np.random.default_rng(2)
+    df = make_df({"A": rng.exponential(20, 8), "B": rng.exponential(30, 9)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Mann-Whitney U" in text
+    assert "Fallback rank test" in text
+    assert "a rank test is used as the main test" in text
+    assert "Too few rows to test normality" in st_log.texts("warning")
+    assert "Distribution test (secondary)" not in text
+
+
+def test_heuristic_welch_not_computable_falls_back_to_rank_test(st_log):
+    rng = np.random.default_rng(3)
+    df = make_df({"A": [25.0] * 40, "B": rng.exponential(30.0, 300)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Mann-Whitney U" in text
+    assert "Welch's ANOVA could not be computed" in st_log.texts("warning")
+    assert "No statistically significant difference" in text
+
+
+def test_significant_rank_fallback_names_no_higher_mean(st_log):
+    # Non-integer values, so the count-data gate doesn't route to Negative Binomial.
+    df = make_df({"A": [1.5, 2.25, 3.1, 4.7, 5.3, 6.9, 7.2, 8.45],
+                  "B": [50.5, 51.25, 52.1, 53.7, 54.3, 55.9, 56.2, 57.45]})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Mann-Whitney U" in text
+    assert "A statistically significant difference was detected" in text
+    assert "does not compare averages" in text
+    assert "has the higher mean" not in text
+
+
+def test_heuristic_normal_three_groups_tukey_table_keeps_ci(st_log):
+    rng = np.random.default_rng(0)
+    df = make_df({"A": rng.normal(100, 15, 200), "B": rng.normal(100, 15, 200),
+                  "C": rng.normal(115, 15, 200)})
+    render(df, HEURISTIC)
+
+    table = posthoc_table(st_log)
+    assert {"Mean diff (X − Y)", "CI low", "CI high"} <= set(table.columns)
+    assert "Post-Hoc Test (Tukey HSD)" in st_log.texts()
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _pair(a, b, sig, mean_diff=None, ci=(None, None), stat="z"):
+    return PairwiseComparisonResult(
+        comparison=f"{a} vs {b}", group_a=a, group_b=b, statistic=1.0,
+        statistic_name=stat, p_value=0.01, p_adj=0.02, adjustment="bonferroni",
+        is_significant=sig, mean_diff=mean_diff, ci_low=ci[0], ci_high=ci[1],
+    )
+
+
+def test_posthoc_table_mean_diff_without_ci():
+    table = ula._posthoc_table([_pair("B", "A", True, mean_diff=3.5), _pair("C", "A", False, mean_diff=-1.0)])
+    assert list(table["Mean diff (X − Y)"]) == [3.5, -1.0]
+    assert "CI low" not in table.columns
+
+
+def test_posthoc_table_without_mean_diff_has_no_diff_columns():
+    table = ula._posthoc_table([_pair("B", "A", True, stat="LR")])
+    assert "Mean diff (X − Y)" not in table.columns
+    assert "Statistic (LR)" in table.columns
+
+
+class _Result:
+    def __init__(self, is_significant, distribution_is_significant, posthoc=None):
+        self.is_significant = is_significant
+        self.distribution_is_significant = distribution_is_significant
+        self.posthoc_results = posthoc
+
+
+@pytest.mark.parametrize("means_sig", [True, False])
+def test_significance_vs_control_two_variants_uses_the_test_of_means(means_sig):
+    result = _Result(means_sig, distribution_is_significant=not means_sig)
+    assert ula._significance_vs_control(result, "A", ["A", "B"]) == {"B": means_sig}
+
+
+def test_significance_vs_control_three_variants_uses_posthoc_per_variant():
+    result = _Result(True, True, posthoc=[_pair("B", "A", False), _pair("C", "A", True),
+                                          _pair("C", "B", True)])
+    assert ula._significance_vs_control(result, "A", ["A", "B", "C"]) == {"B": False, "C": True}
+
+
+def test_distribution_only_result_has_no_business_case_significance():
+    result = _Result(False, True, posthoc=None)
+    assert ula._significance_vs_control(result, "A", ["A", "B", "C"]) == {}
+
+
+# ---------------------------------------------------------------------------
+# Upload and preprocessing (the bug report's file format)
+# ---------------------------------------------------------------------------
+
+def test_decimal_comma_csv_keeps_every_row_and_zero_fills_blanks():
+    csv = (
+        "experience_variant_label,purchase_revenue,total_item_quantity\n"
+        'B,"1793,89",11\nA,"999,99",2\nB,1079,2\nA,"5,99",1\nB,,\nA,,\nB,,\n'
+    ).encode()
+    raw = ula._read_csv_cached(io.BytesIO(csv))
+    df, errors, notes = ula.preprocess_data(raw.copy())
+
+    assert errors == []
+    assert len(df) == 7
+    assert df["purchase_revenue"].tolist() == [1793.89, 999.99, 1079.0, 5.99, 0.0, 0.0, 0.0]
+    assert any("decimal comma" in n for n in notes)
+    assert any("3 empty cell(s), treated as 0" in n for n in notes)

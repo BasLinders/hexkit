@@ -1,4 +1,5 @@
 import itertools
+import math
 import textwrap
 from typing import Any, Dict, List, Tuple
 import matplotlib.pyplot as plt
@@ -14,15 +15,30 @@ st.set_page_config(page_title="Interaction Analysis", page_icon="🔢", layout="
 
 # Model fitting, data-quality checks, and coefficient naming/conclusions are
 # delegated entirely to the shared FOE InteractionEngine
-# (foe.interaction.operations) rather than duplicated here.
+# (foe.interaction.engine, FOE's own binomial GLM) rather than duplicated here.
 _engine = InteractionEngine()
 
 # Confidence intervals below are derived from FOE's (coefficient, std_err)
-# output as coef ± Z * std_err, which is numerically identical to
-# statsmodels' own GLM conf_int() at the matching alpha (both are Wald/z
-# based since the Binomial family fixes the dispersion at 1).
+# output as coef ± Z * std_err: Wald intervals, as the Binomial family fixes
+# the dispersion at 1 (the same as R's confint.default on the glm fit).
 ALPHA = 0.05
 _Z_CRIT = float(norm.ppf(1 - ALPHA / 2))
+
+NOT_ESTIMABLE = "Not estimable"
+
+
+def _is_estimable(r: Dict[str, Any]) -> bool:
+    """False for a term the data can't estimate (a missing variant combination).
+
+    FOE returns nan coefficient / std_err / p_value for such a term (and its
+    is_significant is False only because nan < alpha is False), so it must be
+    called neither significant nor non-significant.
+    """
+    return math.isfinite(r["coefficient"]) and math.isfinite(r["std_err"])
+
+
+def _is_significant(r: Dict[str, Any]) -> bool:
+    return _is_estimable(r) and r["p_value"] < ALPHA
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +195,8 @@ def validate_input_df(df: pd.DataFrame, test_cols: List[str]) -> List[str]:
 
 def _format_p(p: float) -> str:
     """Human-readable p-value: fixed 4 decimals, scientific notation when tiny."""
+    if p is None or not math.isfinite(p):
+        return NOT_ESTIMABLE
     if p == 0.0:
         return "< 1e-300"  # underflowed to zero in floating point
     if p < 1e-4:
@@ -214,10 +232,17 @@ def render_model_summary(results: List[Dict[str, Any]]) -> None:
 
     # --- Interaction analysis -----------------------------------------------
     significant_interactions = [
-        r for r in results if ":" in r["raw_term"] and r["p_value"] < ALPHA
+        r for r in results if ":" in r["raw_term"] and _is_significant(r)
     ]
+    not_estimable = [r for r in results if not _is_estimable(r)]
 
     st.write("### Interaction Analysis")
+    if not_estimable:
+        st.info(
+            "Not estimable (neither significant nor non-significant): "
+            + ", ".join(f"**{r['term']}**" for r in not_estimable)
+            + ". The data lacks the variant combinations needed to separate these terms."
+        )
     if significant_interactions:
         st.warning(
             f"Detected **{len(significant_interactions)}** significant interaction(s):"
@@ -228,6 +253,8 @@ def render_model_summary(results: List[Dict[str, Any]]) -> None:
                 f"- **{r['term']}** — p={r['p_value']:.2e}, "
                 f"Coef: {r['coefficient']:.4f} ({direction})"
             )
+    elif not_estimable:
+        st.success("No significant interactions among the estimable terms.")
     else:
         st.success("No significant test interactions detected.")
 
@@ -246,6 +273,15 @@ def render_forest_plot(results: List[Dict[str, Any]]) -> None:
     )
 
     terms = [r for r in results if r["term"] != "Baseline (Control Group)"]
+    # A nan coefficient has no position on the axis, and its nan CI would
+    # otherwise be coloured as significant (nan <= 0 is False).
+    skipped = [r["term"] for r in terms if not _is_estimable(r)]
+    terms = [r for r in terms if _is_estimable(r)]
+    if skipped:
+        st.caption(f"Not shown ({NOT_ESTIMABLE.lower()}): {', '.join(skipped)}.")
+    if not terms:
+        st.info("No estimable terms to plot.")
+        return
 
     plot_df = pd.DataFrame(
         {
@@ -298,6 +334,19 @@ def render_interaction_table(results: List[Dict[str, Any]]) -> None:
 
     rows = []
     for r in interaction_terms:
+        if not _is_estimable(r):
+            rows.append(
+                {
+                    "Interaction": r["term"],
+                    "Coefficient": None,
+                    "p-value": NOT_ESTIMABLE,
+                    "CI Lower": None,
+                    "CI Upper": None,
+                    "Significant": "n/a",
+                    "Direction": NOT_ESTIMABLE,
+                }
+            )
+            continue
         lower = r["coefficient"] - _Z_CRIT * r["std_err"]
         upper = r["coefficient"] + _Z_CRIT * r["std_err"]
         rows.append(
@@ -307,7 +356,7 @@ def render_interaction_table(results: List[Dict[str, Any]]) -> None:
                 "p-value": _format_p(r["p_value"]),
                 "CI Lower": round(lower, 4),
                 "CI Upper": round(upper, 4),
-                "Significant": "✅" if r["p_value"] < ALPHA else "—",
+                "Significant": "✅" if _is_significant(r) else "—",
                 "Direction": "Synergy 📈" if r["coefficient"] > 0 else "Clash 📉",
             }
         )
