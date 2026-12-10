@@ -1072,6 +1072,37 @@ def _render_decision_risk(result: dict):
             st.success("False Negative Risk is low: if a real effect exists, this test was likely sensitive enough to find it.")
 
 
+def _render_two_part(tp: dict | None) -> None:
+    """Conversion and spend per buyer, from FOE's two-part breakdown (a dict).
+
+    Shown only for mostly-zero per-visitor data. Context for the test of
+    means; it never names a winner.
+    """
+    if not tp:
+        return
+
+    def verdict(sig, p):
+        if sig is None or p is None:
+            return "could not be tested"
+        return f"p = {p:.4f} ({'differs' if sig else 'does not differ significantly'})"
+
+    rates = ", ".join(f"{k}: {v:.2%}" for k, v in tp["conversion_rates"].items())
+    means = ", ".join(f"{k}: €{v:,.2f}" for k, v in tp["spend_means"].items())
+    spend_stat = (
+        f"{tp['spend_test_statistic_name']} = {tp['spend_statistic']:.4f}, "
+        if tp.get("spend_statistic") is not None else ""
+    )
+    st.caption(
+        f"Two-part breakdown ({tp['zero_share']:.0%} of visitors have no revenue). "
+        f"Conversion ({rates}): {tp['conversion_test_name']}, "
+        f"χ² = {tp['conversion_statistic']:.4f}, "
+        f"{verdict(tp['conversion_is_significant'], tp['conversion_p_value'])}. "
+        f"Spend per buyer ({means}): {tp['spend_test_name']}, {spend_stat}"
+        f"{verdict(tp.get('spend_is_significant'), tp.get('spend_p_value'))}. "
+        "This shows where a difference comes from; it never names a winner."
+    )
+
+
 def _render_stage_results():
     results = st.session_state.get("auto_results")
     control = st.session_state.get("auto_control")
@@ -1171,6 +1202,7 @@ def _render_stage_results():
                     "not differ significantly: no variant changes the average, so there is "
                     "no winner."
                 )
+        _render_two_part(cont.get("two_part"))
         if cont.get("gof_p_values"):
             fit = ", ".join(f"{k}: p = {v:.4f}" for k, v in cont["gof_p_values"].items())
             st.caption(f"Gamma goodness of fit (Kolmogorov-Smirnov): {fit}")
