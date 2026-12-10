@@ -1003,31 +1003,34 @@ def run():
         num_variants = len(df['experience_variant_label'].unique())
         raw_plot_df, raw_min, raw_max, raw_note = _distribution_plot_frame(df, kpi, unit)
 
-        st.write("### Raw Data Box Plot")
-        fig_box, ax_box = plt.subplots()
-        sns.boxplot(x='experience_variant_label', y=kpi, data=raw_plot_df, palette=sns.color_palette("hls", num_variants), hue='experience_variant_label', legend=False)
-        if raw_min is not None:
-            ax_box.set_ylim(raw_min, raw_max)
-        st.pyplot(fig_box)
-        if raw_note:
-            st.caption(raw_note)
-        plt.clf()
+        col1, col2 = st.columns(2)
+        with col1:
+            st.write("### Raw Data Box Plot")
+            fig_box, ax_box = plt.subplots()
+            sns.boxplot(x='experience_variant_label', y=kpi, data=raw_plot_df, palette=sns.color_palette("hls", num_variants), hue='experience_variant_label', legend=False)
+            if raw_min is not None:
+                ax_box.set_ylim(raw_min, raw_max)
+            st.pyplot(fig_box)
+            if raw_note:
+                st.caption(raw_note)
+            plt.clf()
 
-        st.write("### Raw Data Histogram with KDE")
-        fig_hist, ax_hist = plt.subplots()
-        hist_kwargs = {"kde": True, "bins": 30, "ax": ax_hist}
-        if raw_min is not None:
-            # Bin within the visible window so a long tail/outlier doesn't make
-            # the bins so wide the data collapses into one bar.
-            hist_kwargs["binrange"] = (raw_min, raw_max)
-        sns.histplot(raw_plot_df[kpi], **hist_kwargs)
-        if raw_min is not None:
-            ax_hist.set_xlim(raw_min, raw_max)
-        plt.title("Raw Data Histogram with KDE")
-        st.pyplot(fig_hist)
-        if raw_note:
-            st.caption(raw_note)
-        plt.clf()
+        with col2:
+            st.write("### Raw Data Histogram with KDE")
+            fig_hist, ax_hist = plt.subplots()
+            hist_kwargs = {"kde": True, "bins": 30, "ax": ax_hist}
+            if raw_min is not None:
+                # Bin within the visible window so a long tail/outlier doesn't make
+                # the bins so wide the data collapses into one bar.
+                hist_kwargs["binrange"] = (raw_min, raw_max)
+            sns.histplot(raw_plot_df[kpi], **hist_kwargs)
+            if raw_min is not None:
+                ax_hist.set_xlim(raw_min, raw_max)
+            plt.title("Raw Data Histogram with KDE")
+            st.pyplot(fig_hist)
+            if raw_note:
+                st.caption(raw_note)
+            plt.clf()
 
 
         if st.button("Calculate my test results", type="primary"):
@@ -1108,64 +1111,68 @@ def run():
             num_variants = len(processed_df['experience_variant_label'].unique())
             proc_plot_df, processed_min, processed_max, proc_note = _distribution_plot_frame(processed_df, kpi, unit)
 
-            st.write("### Refitted Data Box Plot")
-            fig_box, ax_box = plt.subplots()
-            sns.boxplot(x='experience_variant_label', y=kpi, data=proc_plot_df, palette=sns.color_palette("hls", num_variants), hue='experience_variant_label', legend=False)
-            if processed_min is not None:
-                ax_box.set_ylim(processed_min, processed_max)
-            st.pyplot(fig_box)
-            if proc_note:
-                st.caption(proc_note)
-            plt.clf()
-            
-            if model_after is not None:
-                st.write("### Refitted QQ Plot")
-                influence = model_after.get_influence()
-                std_residuals = pd.Series(influence.resid_studentized_internal)
-                plot_data = std_residuals
-                caption_text = ""
+            rfcol1, rfcol2 = st.columns(2)
 
-                if len(std_residuals) > 5000:
-                    plot_data = std_residuals.sample(5000, random_state=42)  # Sample to avoid performance issues
-                    caption_text = f"Note: Due to a large dataset, only a 5000 points (out of {len(std_residuals):,}) are plotted for efficiency."
-
-                fig_qq = plt.figure()
-                ax_qq = fig_qq.add_subplot(111)
-
-                sm.qqplot(plot_data, line='45', ax=ax_qq, alpha=0.2, markersize=4, marker='o')
-                plt.title("QQ Plot of Standardized Residuals")
-                plt.ylabel("Standardized Residuals (Z-Score)")
-                plt.xlabel("Theoretical Quantiles")
-
-                st.pyplot(fig_qq)
-                if caption_text:
-                    st.caption(caption_text)
-
+            with rfcol1:
+                st.write("### Refitted Data Box Plot")
+                fig_box, ax_box = plt.subplots()
+                sns.boxplot(x='experience_variant_label', y=kpi, data=proc_plot_df, palette=sns.color_palette("hls", num_variants), hue='experience_variant_label', legend=False)
+                if processed_min is not None:
+                    ax_box.set_ylim(processed_min, processed_max)
+                st.pyplot(fig_box)
+                if proc_note:
+                    st.caption(proc_note)
                 plt.clf()
+                
+                if model_after is not None:
+                    st.write("### Refitted QQ Plot")
+                    influence = model_after.get_influence()
+                    std_residuals = pd.Series(influence.resid_studentized_internal)
+                    plot_data = std_residuals
+                    caption_text = ""
+    
+                    if len(std_residuals) > 5000:
+                        plot_data = std_residuals.sample(5000, random_state=42)  # Sample to avoid performance issues
+                        caption_text = f"Note: Due to a large dataset, only a 5000 points (out of {len(std_residuals):,}) are plotted for efficiency."
+    
+                    fig_qq = plt.figure()
+                    ax_qq = fig_qq.add_subplot(111)
+    
+                    sm.qqplot(plot_data, line='45', ax=ax_qq, alpha=0.2, markersize=4, marker='o')
+                    plt.title("QQ Plot of Standardized Residuals")
+                    plt.ylabel("Standardized Residuals (Z-Score)")
+                    plt.xlabel("Theoretical Quantiles")
+    
+                    st.pyplot(fig_qq)
+                    if caption_text:
+                        st.caption(caption_text)
+    
+                    plt.clf()
 
-                st.write("### Refitted Data Histogram with KDE")
-                resid_series = model_after.resid
-                resid_note = None
-                if unit == "per_visitor":
-                    # Residuals are zero-inflated too; show converting rows so the
-                    # zero spike doesn't collapse the histogram into a single bar.
-                    resid_series = resid_series[processed_df[kpi] != 0]
-                    resid_note = "Residuals shown for converting (non-zero) rows only."
-                resid_mean, resid_std = resid_series.mean(), resid_series.std()
-                resid_min = resid_mean - 3.5 * resid_std
-                resid_max = resid_mean + 3.5 * resid_std
-                fig_hist, ax_hist = plt.subplots()
-                hist_kwargs = {"kde": True, "bins": 30, "ax": ax_hist}
-                if pd.notna(resid_std) and resid_std > 0:
-                    hist_kwargs["binrange"] = (resid_min, resid_max)
-                sns.histplot(resid_series, **hist_kwargs)  # residuals from the refit
-                if pd.notna(resid_std) and resid_std > 0:
-                    ax_hist.set_xlim(resid_min, resid_max)
-                plt.title("Histogram of Residuals with KDE")
-                st.pyplot(fig_hist)
-                if resid_note:
-                    st.caption(resid_note)
-                plt.clf()
+                with rfcol2:
+                    st.write("### Refitted Data Histogram with KDE")
+                    resid_series = model_after.resid
+                    resid_note = None
+                    if unit == "per_visitor":
+                        # Residuals are zero-inflated too; show converting rows so the
+                        # zero spike doesn't collapse the histogram into a single bar.
+                        resid_series = resid_series[processed_df[kpi] != 0]
+                        resid_note = "Residuals shown for converting (non-zero) rows only."
+                    resid_mean, resid_std = resid_series.mean(), resid_series.std()
+                    resid_min = resid_mean - 3.5 * resid_std
+                    resid_max = resid_mean + 3.5 * resid_std
+                    fig_hist, ax_hist = plt.subplots()
+                    hist_kwargs = {"kde": True, "bins": 30, "ax": ax_hist}
+                    if pd.notna(resid_std) and resid_std > 0:
+                        hist_kwargs["binrange"] = (resid_min, resid_max)
+                    sns.histplot(resid_series, **hist_kwargs)  # residuals from the refit
+                    if pd.notna(resid_std) and resid_std > 0:
+                        ax_hist.set_xlim(resid_min, resid_max)
+                    plt.title("Histogram of Residuals with KDE")
+                    st.pyplot(fig_hist)
+                    if resid_note:
+                        st.caption(resid_note)
+                    plt.clf()
 
             action_bar.progress(80, text="Running statistical tests…")
             perform_stat_tests_and_conclusions(
