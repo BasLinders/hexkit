@@ -324,3 +324,61 @@ def test_decimal_comma_csv_keeps_every_row_and_zero_fills_blanks():
     assert df["purchase_revenue"].tolist() == [1793.89, 999.99, 1079.0, 5.99, 0.0, 0.0, 0.0]
     assert any("decimal comma" in n for n in notes)
     assert any("3 empty cell(s), treated as 0" in n for n in notes)
+
+
+# ---------------------------------------------------------------------------
+# Two-part breakdown (FOE PR #50): mostly-zero per-visitor data
+# ---------------------------------------------------------------------------
+
+def test_heuristic_per_visitor_mostly_zero_shows_two_part_instead_of_rank_test(st_log):
+    rng = np.random.default_rng(3)
+    df = make_df({"A": per_visitor(rng, 1.2, mean=100.0), "B": per_visitor(rng, 1.2, mean=110.0)})
+    render(df, HEURISTIC, unit="per_visitor")
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Welch's ANOVA" in text
+    # The reason text no longer promises a rank test.
+    assert "Residuals are not normal" in text
+    assert "split below into conversion and spend per buyer" in text
+    assert "A rank test is reported below" not in text
+    # No distribution-test block; the breakdown takes its place.
+    assert "Distribution test (secondary)" not in text
+    assert "Rank-Biserial" not in text
+    assert "Two-part breakdown (95% of the rows are zero)" in text
+    tables = [d for d in st_log.dataframes() if "Part" in d.columns]
+    assert len(tables) == 1
+    table = tables[0].set_index("Part")
+    assert list(table.index) == ["Conversion", "Spend per buyer"]
+    assert table.loc["Conversion", "Statistic"].startswith("χ² = ")
+    assert table.loc["Conversion", "Per variant"] == "'A': 5.00%, 'B': 5.00%"
+    assert table.loc["Spend per buyer", "Test"].startswith("Welch's ANOVA")
+    assert table.loc["Spend per buyer", "Statistic"].startswith("F = ")
+    assert table.loc["Spend per buyer", "Per variant"] == "'A': 100.00, 'B': 110.00"
+
+
+def test_heuristic_per_transaction_has_no_two_part(st_log):
+    rng = np.random.default_rng(0)
+    df = make_df({"A": rng.exponential(20, 200), "B": rng.exponential(30, 200)})
+    render(df, HEURISTIC)
+
+    assert "Two-part breakdown" not in st_log.texts()
+    assert not [d for d in st_log.dataframes() if "Part" in d.columns]
+
+
+def test_two_part_spend_not_computable_says_could_not_be_tested(st_log):
+    from foe.core.models import TwoPartResult
+
+    class _Stub:
+        two_part = TwoPartResult(
+            zero_share=0.97, conversion_test_name="Pearson's chi-squared",
+            conversion_statistic=1.2, conversion_p_value=0.27,
+            conversion_is_significant=False, conversion_rates={"A": 0.02, "B": 0.03},
+            spend_test_name="Welch's ANOVA", spend_test_statistic_name="F",
+            spend_means={"B": 50.0},
+        )
+
+    ula._render_two_part(_Stub())
+    table = st_log.dataframes()[0].set_index("Part")
+    assert table.loc["Spend per buyer", "p-value"] == "could not be tested"
+    assert table.loc["Spend per buyer", "Statistic"] == "—"
+    assert table.loc["Spend per buyer", "Significant"] == "—"

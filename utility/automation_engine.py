@@ -547,6 +547,9 @@ def run_continuous_analysis(
         "distribution_p_value": result.distribution_p_value,
         "distribution_is_significant": result.distribution_is_significant,
         "gof_p_values": result.gof_p_values,
+        # Mostly-zero per-visitor data: conversion and spend per buyer tested
+        # separately. Context only; significance stays with the test of means.
+        "two_part": result.two_part.model_dump() if result.two_part else None,
         "warnings": list(result.warnings),
     }
 

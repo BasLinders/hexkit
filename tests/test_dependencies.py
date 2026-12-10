@@ -16,7 +16,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 REQUIREMENTS = (REPO / "requirements.txt").read_text()
-FOE_COMMIT = "a67b13bdf6e0d72773331bffe139b4e521c38586"
+FOE_COMMIT = "a867efc1d5d06de2c0513dce2696085f4cb4cc12"
 
 LOCAL = {"pages", "utility", "hidden_pages"}
 

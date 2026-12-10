@@ -39,7 +39,7 @@ def render_documentation():
             * *Negative Binomial Regression:* Used when the KPI is a discrete count metric (handles overdispersion natively via its dispersion parameter α).
             * *Standard ANOVA:* Used when data is normal and variances are equal.
             * *Welch's ANOVA:* Used when variances are unequal, and also when data is **not normal**. Welch's ANOVA compares **means**; it only needs the group *averages* to be roughly normal, which holds at realistic sample sizes even for skewed revenue.
-            * *Distribution test (non-normal data):* Mann-Whitney U (2 variants) or Kruskal-Wallis (3+) is reported next to Welch's ANOVA. These rank tests ask whether values in one variant *tend to be larger*, not whether its average is higher, so they never name a winner. Below 20 rows (too few to test normality), the rank test is the main test.
+            * *Distribution test (non-normal data):* Mann-Whitney U (2 variants) or Kruskal-Wallis (3+) is reported next to Welch's ANOVA. These rank tests ask whether values in one variant *tend to be larger*, not whether its average is higher, so they never name a winner. Below 20 rows (too few to test normality), the rank test is the main test. **Exception:** per visitor, when at least half of the rows are zero, the rank test mostly compares how many zeros each variant has, so it is not reported; the result is split into conversion and spend per buyer instead (see *Two-part breakdown* below).
 
         ### 2. The Gamma Model
         Specifically designed for continuous, strictly positive, and right-skewed data (like **Revenue**). Discrete count metrics (e.g. items or tickets per buyer) are handled by the Heuristic path's count-data gate instead — see below.
@@ -121,7 +121,14 @@ def render_documentation():
         * **p ≥ 0.05:** Not significant. We fail to reject the null hypothesis that the averages are equal.
 
         ### 2. Distribution Test (secondary)
-        On the Gamma route and for non-normal data on the Heuristic route, a second test is shown: does the **shape or spread** of the values differ between variants? A variant with more small orders *and* more very large ones can differ here while having the same average. A significant distribution test alone **never makes a variant a winner** — it is context, not a result.
+        On the Gamma route and for non-normal data on the Heuristic route, a second test is shown: does the **shape or spread** of the values differ between variants? A variant with more small orders *and* more very large ones can differ here while having the same average. A significant distribution test alone **never makes a variant a winner** — it is context, not a result. On the Heuristic route with mostly-zero per-visitor data, no rank test is shown; the two-part breakdown (2b) takes its place.
+
+        ### 2b. Two-Part Breakdown (mostly-zero per-visitor data)
+        Per visitor, when at least half of the rows are zero (most visitors do not buy), the mean per visitor is split into its two parts, each with its own test:
+        * **Conversion:** Pearson's χ² test of equal conversion rates (share of visitors with a value above zero).
+        * **Spend per buyer:** a test of means on the buyers only: Welch's ANOVA (F) on the Heuristic route, the Gamma GLM Wald test on the Gamma route.
+
+        The main result is still the test of means per visitor. The breakdown shows *where* a difference comes from; neither part names a winner on its own.
 
         ### 3. Effect Size
         While the p-value tells you *if* there is a difference, the effect size tells you *how much it matters*.
@@ -264,6 +271,13 @@ WELCH_NON_NORMAL_REASON = (
     "normal. A rank test is reported below as the distribution test."
 )
 
+WELCH_NON_NORMAL_TWO_PART_REASON = (
+    "Residuals are not normal. Welch's ANOVA still compares means reliably here, "
+    "because it needs the group averages (not the individual values) to be roughly "
+    "normal. Most rows are zero, so the result is split below into conversion and "
+    "spend per buyer."
+)
+
 STAT_LABELS = {
     "F": "F-statistic",
     "H": "H-statistic",
@@ -276,6 +290,8 @@ STAT_LABELS = {
 def _test_reason(result):
     """Why FOE picked the main test; Welch's ANOVA depends on is_normal."""
     if result.test_name == "Welch's ANOVA" and result.is_normal is False:
+        if result.two_part is not None:
+            return WELCH_NON_NORMAL_TWO_PART_REASON
         return WELCH_NON_NORMAL_REASON
     return TEST_REASONS.get(result.test_name)
 
@@ -374,6 +390,53 @@ def _render_distribution_test(result, labels):
         fit = ", ".join(f"'{k}': p = {v:.4g}" for k, v in result.gof_p_values.items())
         # FOE adds a warning (shown below) when any p < 0.05.
         st.write(f"* Gamma goodness of fit (Kolmogorov-Smirnov): {fit}")
+
+
+def _render_two_part(result):
+    """Two-part breakdown of a mostly-zero per-visitor KPI (FOE's TwoPartResult).
+
+    One row for conversion and one for spend per buyer. Context for the test
+    of means per visitor, which stays the main result; neither row names a
+    winner.
+    """
+    tp = result.two_part
+    if tp is None:
+        return
+
+    def per_variant(values, fmt):
+        return ", ".join(f"'{k}': {fmt(v)}" for k, v in values.items())
+
+    def p_text(p):
+        return "could not be tested" if p is None else f"{p:.4g}"
+
+    spend_stat = tp.spend_test_statistic_name
+    rows = [
+        {
+            "Part": "Conversion",
+            "Per variant": per_variant(tp.conversion_rates, lambda v: f"{v:.2%}"),
+            "Test": tp.conversion_test_name,
+            "Statistic": f"χ² = {tp.conversion_statistic:.4f}",
+            "p-value": p_text(tp.conversion_p_value),
+            "Significant": "✅" if tp.conversion_is_significant else "❌",
+        },
+        {
+            "Part": "Spend per buyer",
+            "Per variant": per_variant(tp.spend_means, lambda v: f"{v:.2f}"),
+            "Test": tp.spend_test_name,
+            "Statistic": (f"{spend_stat} = {tp.spend_statistic:.4f}"
+                          if tp.spend_statistic is not None else "—"),
+            "p-value": p_text(tp.spend_p_value),
+            "Significant": ("—" if tp.spend_is_significant is None
+                            else "✅" if tp.spend_is_significant else "❌"),
+        },
+    ]
+    st.write(f"**Two-part breakdown ({tp.zero_share:.0%} of the rows are zero)**")
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+    st.caption(
+        "Mean per visitor = conversion rate × mean spend per buyer. These tests show "
+        "where a difference comes from; the test of means per visitor above is the "
+        "main result, and neither part names a winner on its own."
+    )
 
 
 def perform_stat_tests_and_conclusions(
@@ -487,6 +550,7 @@ def perform_stat_tests_and_conclusions(
             st.caption("Clamped at 0: values below 0 mean no effect.")
 
     _render_distribution_test(result, labels)
+    _render_two_part(result)
 
     for warning in result.warnings:
         st.warning(warning)

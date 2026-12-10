@@ -124,6 +124,21 @@ def test_rpv_real_mean_shift_is_significant(business_case_spy):
     assert business_case_spy[0]["significance_by_variant"] == {"B": True}
 
 
+def test_rpv_result_carries_the_two_part_breakdown(equal_means_frame):
+    tp = run(equal_means_frame, mode="rpv")["two_part"]
+
+    assert isinstance(tp, dict)
+    assert tp["zero_share"] == pytest.approx(0.95)
+    assert tp["conversion_rates"] == {"A": pytest.approx(0.05), "B": pytest.approx(0.05)}
+    assert tp["spend_test_statistic_name"] == "Wald"   # Gamma route
+    assert set(tp["spend_means"]) == {"A", "B"}
+    assert tp["spend_p_value"] is not None
+
+
+def test_rpt_result_has_no_two_part(equal_means_frame):
+    assert run(equal_means_frame, mode="rpt")["two_part"] is None
+
+
 def test_winsorize_info_uses_the_new_label(equal_means_frame):
     out = run(equal_means_frame, mode="rpt", winsorize_method="Percentile", winsorize_percentile=99)
     assert out["winsorize_info"]["description"].startswith("keep central 99%")
@@ -166,6 +181,24 @@ def test_results_block_shows_means_test_then_distribution_test(st_log, session_s
     assert "no winner" in st_log.texts("warning")
 
 
+def test_results_block_shows_the_two_part_breakdown(st_log, session_state, equal_means_frame):
+    _render(session_state, run(equal_means_frame, mode="rpv"))
+
+    captions = st_log.texts("caption")
+    assert "Two-part breakdown (95% of visitors have no revenue)" in captions
+    assert "Conversion (A: 5.00%, B: 5.00%)" in captions
+    assert "Spend per buyer (A: €120.00, B: €120.00)" in captions
+    assert "Wald = " in captions
+
+
+def test_results_block_two_part_spend_not_computable(st_log, session_state, equal_means_frame):
+    cont = run(equal_means_frame, mode="rpv")
+    cont["two_part"].update(spend_statistic=None, spend_p_value=None, spend_is_significant=None)
+    _render(session_state, cont)
+    assert "Spend per buyer" in st_log.texts("caption")
+    assert "could not be tested" in st_log.texts("caption")
+
+
 def test_results_block_shows_foe_warnings(st_log, session_state, equal_means_frame):
     cont = run(equal_means_frame, mode="rpv")
     cont["warnings"] = ["A warning from FOE."]
@@ -176,7 +209,8 @@ def test_results_block_shows_foe_warnings(st_log, session_state, equal_means_fra
 def test_results_block_tolerates_results_saved_before_the_update(st_log, session_state, equal_means_frame):
     cont = run(equal_means_frame, mode="rpv")
     for key in ("distribution_test_name", "distribution_p_value",
-                "distribution_is_significant", "gof_p_values", "warnings"):
+                "distribution_is_significant", "gof_p_values", "two_part", "warnings"):
         cont.pop(key)
     _render(session_state, cont)
     assert "Distribution test" not in st_log.texts()
+    assert "of visitors have no revenue" not in st_log.texts()
