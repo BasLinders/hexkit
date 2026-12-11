@@ -16,6 +16,7 @@ from foe.core.models import (
 )
 from utility.automation_engine import central_percentile_label, winsorize_continuous_data
 from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
+from utility.csv_upload import read_uploaded_csv
 from utility.numeric_parsing import parse_numeric_column
 
 st.set_page_config(
@@ -822,8 +823,11 @@ def run():
     if uploaded_file is not None:
         # --- Preprocessing progress bar ---
         prep_bar = st.progress(0, text="Reading the uploaded file…")
-        raw_df = _read_csv_cached(uploaded_file)
+        raw_df, read_error = read_uploaded_csv(uploaded_file, _read_csv_cached)
         prep_bar.empty()
+        if read_error:
+            st.error(read_error)
+            return
 
         mapping = render_column_mapper(raw_df, COLUMN_SPECS, key_prefix="ula")
         if mapping is None:

@@ -17,6 +17,7 @@ from foe.core.models import AlternativeHypothesis as FoeAlternative
 from foe.core.models import AnalysisUnit, VarianceScaling
 from utility.numeric_parsing import coerce_numeric_columns, parse_pasted_values
 from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
+from utility.csv_upload import read_uploaded_csv
 
 st.set_page_config(
     page_title="Pre-test analysis",
@@ -1507,7 +1508,14 @@ def render_seasonal_mode(kpi_type: str) -> None:
         return
 
     try:
-        raw = coerce_numeric_columns(pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig"))
+        raw, read_error = read_uploaded_csv(
+            uploaded_file,
+            lambda f: pd.read_csv(f, sep=None, engine="python", encoding="utf-8-sig"),
+        )
+        if read_error:
+            st.error(read_error)
+            return
+        raw = coerce_numeric_columns(raw)
 
         value_col = "conversions" if is_binomial else "kpi_total"
         if count_col == "visitors":

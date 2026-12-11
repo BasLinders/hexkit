@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 from foe.behavioral import BehavioralEngine
 from utility.numeric_parsing import parse_numeric_column
 from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
+from utility.csv_upload import read_uploaded_csv
 
 # Outlier detection, winsorizing / log transforms and Welch's t-test all run in
 # the shared FOE BehavioralEngine (foe.behavioral.operations). This page only
@@ -226,7 +227,13 @@ def run():
         # Load
         # Detect the delimiter (comma or semicolon) and drop a byte-order mark,
         # so semicolon exports show their real columns in the mapping form.
-        df_raw = pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig")
+        df_raw, read_error = read_uploaded_csv(
+            uploaded_file,
+            lambda f: pd.read_csv(f, sep=None, engine="python", encoding="utf-8-sig"),
+        )
+        if read_error:
+            st.error(read_error)
+            return
 
         mapping = render_column_mapper(df_raw, COLUMN_SPECS, key_prefix="behavioral")
         if mapping is None:
