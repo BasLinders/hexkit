@@ -4,6 +4,7 @@ import seaborn as sns
 import matplotlib.pyplot as plt
 from foe.behavioral import BehavioralEngine
 from utility.numeric_parsing import parse_numeric_column
+from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
 
 # Outlier detection, winsorizing / log transforms and Welch's t-test all run in
 # the shared FOE BehavioralEngine (foe.behavioral.operations). This page only
@@ -24,19 +25,29 @@ st.set_page_config(
 # -------------------------------------------------------------------------
 # 1. PREPROCESSING
 # -------------------------------------------------------------------------
+# Columns this page works with. Headers in the uploaded file don't have to
+# match: the user maps them in the column-mapping form.
+COLUMN_SPECS = [
+    ColumnSpec(
+        "experience_variant_label", "Variant label",
+        aliases=("variant", "variant_label", "variant_name", "experience_variant"),
+        keywords=("variant", "group", "arm", "bucket", "experience"),
+        help="The column that says which variant (A, B, control, …) each row belongs to.",
+    ),
+    ColumnSpec(
+        "visitor_metric", "Visitor metric",
+        aliases=("metric", "value"),
+        keywords=("metric", "value", "count", "sessions", "pageviews", "views", "clicks"),
+        help="The numeric behavioural metric per visitor (e.g. page views, sessions).",
+    ),
+]
+
+
 def preprocess_data(df):
     errors = []
 
-    # Normalize column names
+    # Columns arrive already renamed by the column-mapping form.
     df.columns = df.columns.str.strip().str.lower()
-
-    # Rename columns based on keywords if exact match missing
-    # We expect: 'experience_variant_label' and 'visitor_metric'
-    for col in df.columns:
-        if 'variant' in col:
-            df.rename(columns={col: 'experience_variant_label'}, inplace=True)
-        elif 'metric' in col or 'value' in col:
-             df.rename(columns={col: 'visitor_metric'}, inplace=True)
 
     # Hard validation
     required_cols = ['experience_variant_label', 'visitor_metric']
@@ -213,10 +224,16 @@ def run():
     
     if uploaded_file is not None:
         # Load
-        df_raw = pd.read_csv(uploaded_file)
-        
+        # Detect the delimiter (comma or semicolon) and drop a byte-order mark,
+        # so semicolon exports show their real columns in the mapping form.
+        df_raw = pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig")
+
+        mapping = render_column_mapper(df_raw, COLUMN_SPECS, key_prefix="behavioral")
+        if mapping is None:
+            return
+
         # Preprocess
-        df, errors = preprocess_data(df_raw)
+        df, errors = preprocess_data(apply_mapping(df_raw, mapping))
         if errors:
             for e in errors: st.error(e)
             return

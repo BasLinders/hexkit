@@ -15,6 +15,7 @@ from foe.core.models import (
     ContinuousMetricConfig,
 )
 from utility.automation_engine import central_percentile_label, winsorize_continuous_data
+from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
 from utility.numeric_parsing import parse_numeric_column
 
 st.set_page_config(
@@ -89,6 +90,10 @@ def render_documentation():
         1.  **Variant Label:** A categorical column (e.g., `experience_variant_label`) identifying the group (Control, Treatment A, etc.).
         2.  **KPI:** A numeric column (e.g., `purchase_revenue`, `profit`) containing the metric to test.
 
+        Your headers don't have to match the template. After uploading, the
+        **Column mapping** form shows which column the app will use for each field;
+        change any choice that's wrong. Other columns in your file are ignored.
+
         For **per-visitor** analysis, include one row per visitor, with `0` in the KPI
         column for visitors who didn't buy. For **per-transaction** analysis, one row per
         order is enough.
@@ -158,17 +163,39 @@ def render_documentation():
         """)
     st.write("---")
 
+# Columns this page works with. Headers in the uploaded file don't have to
+# match: the user maps them in the column-mapping form.
+COLUMN_SPECS = [
+    ColumnSpec(
+        "experience_variant_label", "Variant label",
+        aliases=("variant", "variant_label", "variant_name", "experience_variant"),
+        keywords=("variant", "group", "arm", "bucket", "experience"),
+        help="The column that says which variant (A, B, control, …) each row belongs to.",
+    ),
+    ColumnSpec(
+        "purchase_revenue", "Revenue", required=False,
+        aliases=("revenue",),
+        keywords=("revenue", "sales", "spend", "order_value", "amount"),
+    ),
+    ColumnSpec(
+        "total_item_quantity", "Item quantity", required=False,
+        aliases=("quantity", "items", "item_quantity"),
+        keywords=("quantity", "qty", "items", "units"),
+    ),
+    ColumnSpec(
+        "profit", "Profit", required=False,
+        keywords=("profit", "margin"),
+    ),
+]
+
+
 # Preprocess data
 def preprocess_data(df):
     errors = []
     notes = []
-    # Normalize column names: strip spaces & convert to lowercase
+    # Columns arrive already renamed by the column-mapping form; normalising
+    # here keeps template-shaped files working when called directly.
     df.columns = df.columns.str.strip().str.lower()
-
-    # Rename columns based on keywords
-    for col in df.columns:
-        if 'variant' in col:
-            df.rename(columns={col: 'experience_variant_label'}, inplace=True)
 
     # Validate that experience_variant_label exists
     if 'experience_variant_label' not in df.columns:
@@ -796,8 +823,14 @@ def run():
         # --- Preprocessing progress bar ---
         prep_bar = st.progress(0, text="Reading the uploaded file…")
         raw_df = _read_csv_cached(uploaded_file)
-        prep_bar.progress(55, text="Cleaning and validating columns…")
-        df, errors, notes = preprocess_data(raw_df.copy())
+        prep_bar.empty()
+
+        mapping = render_column_mapper(raw_df, COLUMN_SPECS, key_prefix="ula")
+        if mapping is None:
+            return
+
+        prep_bar = st.progress(55, text="Cleaning and validating columns…")
+        df, errors, notes = preprocess_data(apply_mapping(raw_df, mapping))
         prep_bar.progress(100, text="Preprocessing complete.")
         prep_bar.empty()
 
@@ -821,7 +854,7 @@ def run():
 
         # If no valid KPIs are found, stop
         if not available_kpis:
-            st.error("Error: None of the expected columns (purchase_revenue, total_item_quantity, profit) were found in your CSV.")
+            st.error("Choose at least one KPI column (revenue, item quantity or profit) in the column mapping above.")
             return
 
         kpi = st.selectbox("Select the KPI to analyze:", available_kpis)

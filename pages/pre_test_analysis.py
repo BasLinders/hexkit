@@ -16,6 +16,7 @@ from foe.continuous import ContinuousMetricEngine
 from foe.core.models import AlternativeHypothesis as FoeAlternative
 from foe.core.models import AnalysisUnit, VarianceScaling
 from utility.numeric_parsing import coerce_numeric_columns, parse_pasted_values
+from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
 
 st.set_page_config(
     page_title="Pre-test analysis",
@@ -1506,45 +1507,51 @@ def render_seasonal_mode(kpi_type: str) -> None:
         return
 
     try:
-        df = coerce_numeric_columns(pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig"))
-        df.columns = [c.strip().lower() for c in df.columns]
-        if "date" in df.columns:
-            df = df.rename(columns={"date": "ds"})
+        raw = coerce_numeric_columns(pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig"))
 
-        if "ds" not in df.columns:
-            st.error("CSV must contain a 'date' (or 'ds') column.")
-            return
-        if count_col not in df.columns:
-            st.error(
-                f"CSV must contain a '{count_col}' column for "
-                f"{'a binomial KPI' if is_binomial else _unit_label(kpi_type, analysis_unit).lower() + ' analysis'}."
+        value_col = "conversions" if is_binomial else "kpi_total"
+        if count_col == "visitors":
+            count_spec = ColumnSpec(
+                "visitors", "Visitors per day",
+                aliases=("sessions", "users"),
+                keywords=("visitor", "session", "user", "traffic"),
             )
-            return
-
-        if is_binomial:
-            if "conversions" not in df.columns:
-                st.error("CSV must contain a 'conversions' column for a binomial KPI.")
-                return
-            value_col = "conversions"
         else:
-            value_col = "kpi_total"
-            if "kpi_total" not in df.columns:
-                # Let the user pick which numeric column is the daily KPI total.
-                candidates = [
-                    c for c in df.select_dtypes(include="number").columns
-                    if c not in ("visitors", "transactions")
-                ]
-                if not candidates:
-                    st.error(
-                        "CSV must contain a 'kpi_total' column (daily sum of the KPI), "
-                        "or another numeric column to use as the total."
-                    )
-                    return
-                value_col = st.selectbox(
-                    "Which column holds the daily KPI total (sum, not average)?",
-                    candidates,
-                    key="seas_value_col",
+            count_spec = ColumnSpec(
+                "transactions", "Transactions per day",
+                aliases=("orders",),
+                keywords=("transaction", "order", "purchase"),
+            )
+        if is_binomial:
+            value_spec = ColumnSpec(
+                "conversions", "Conversions per day",
+                keywords=("conversion", "convert", "goal"),
+            )
+        else:
+            value_spec = ColumnSpec(
+                "kpi_total", "Daily KPI total (sum, not average)",
+                aliases=("total",),
+                keywords=("kpi", "revenue", "total", "sum", "profit", "value"),
+                help="The sum of your KPI across the day, not the average per visitor or order.",
+            )
+        specs = [
+            ColumnSpec("ds", "Date", aliases=("date", "day"), keywords=("date", "period")),
+            count_spec,
+            value_spec,
+        ]
+        mapping = render_column_mapper(raw, specs, key_prefix="seas")
+        if mapping is None:
+            return
+        df = apply_mapping(raw, mapping)
+
+        for key in (count_col, value_col):
+            if not pd.api.types.is_numeric_dtype(df[key]):
+                label = next(spec.label for spec in specs if spec.key == key)
+                st.error(
+                    f"The column chosen for **{label}** ('{mapping[key]}') "
+                    "doesn't contain numbers. Choose another column in the mapping above."
                 )
+                return
 
         df["ds"] = pd.to_datetime(df["ds"], dayfirst=True)
 
