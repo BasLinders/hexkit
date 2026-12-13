@@ -241,29 +241,32 @@ def show_visualization(chart_df, upper_bound, lower_bound):
         color=alt.Color("variant_name:N", title="Variant"),
     )
 
-    success_zone = (
+    # Neutral colours: the test is two-sided, so the zone above the upper
+    # boundary holds significant losses as well as wins, and futility (below
+    # the lower boundary) is not a loss. The result card gives the direction.
+    significance_zone = (
         alt.Chart(pd.DataFrame({"y": [upper_bound], "y2": [max_y]}))
-        .mark_rect(color="green", opacity=0.1)
+        .mark_rect(color="steelblue", opacity=0.1)
         .encode(y="y", y2="y2")
     )
     futility_zone = (
         alt.Chart(pd.DataFrame({"y": [min_y], "y2": [lower_bound]}))
-        .mark_rect(color="red", opacity=0.1)
+        .mark_rect(color="gray", opacity=0.1)
         .encode(y="y", y2="y2")
     )
     upper_line = (
         alt.Chart(pd.DataFrame({"y": [upper_bound]}))
-        .mark_rule(color="green", strokeDash=[5, 5])
+        .mark_rule(color="steelblue", strokeDash=[5, 5])
         .encode(y="y")
     )
     lower_line = (
         alt.Chart(pd.DataFrame({"y": [lower_bound]}))
-        .mark_rule(color="red", strokeDash=[5, 5])
+        .mark_rule(color="gray", strokeDash=[5, 5])
         .encode(y="y")
     )
 
     chart = (
-        (success_zone + futility_zone + upper_line + lower_line + line)
+        (significance_zone + futility_zone + upper_line + lower_line + line)
         .properties(height=400)
         .interactive()
     )
@@ -383,6 +386,12 @@ def analysis_section(df, params):
             st.warning(f"Waiting for data. ({exc})")
         return
     trajectory_by_variant = {t.variant_name: t.to_frame() for t in trajectories}
+    # FOE's decision at the latest look: winner | significant_loss | loser
+    # (futility) | continue | cap_reached. The mSPRT is two-sided, so the LLR
+    # alone can't tell a winner from a significant loss; FOE's status uses the
+    # sign of the observed difference as well. Read it instead of re-deriving
+    # the outcome from the LLR.
+    latest_look_by_variant = {t.variant_name: t.looks[-1] for t in trajectories if t.looks}
 
     # --- BUSINESS IMPACT SETTINGS (ad-hoc, does not affect the locked test) ---
     with st.expander("💰 Revenue Impact Settings (optional)", expanded=False):
@@ -550,14 +559,21 @@ def analysis_section(df, params):
         )
 
         # --- VARIANT DECISION CARDS ---
-        latest_llr = merged.iloc[-1]["llr"]
+        latest_look = latest_look_by_variant[variant]
+        latest_llr = latest_look.llr
+        status = latest_look.status
+        variant_ahead = latest_look.observed_diff > 0
         latest_cr = latest_conv / latest_vis if latest_vis > 0 else 0
 
         with st.expander(f"Metrics: {variant}", expanded=True):
             col1, col2, col3 = st.columns(3)
             col1.metric("Lower Bound (Futility)", f"{lower_bound:.2f}")
             col2.metric("Current LLR", f"{latest_llr:.2f}")
-            col3.metric("Upper Bound (Success)", f"{upper_bound:.2f}")
+            col3.metric(
+                "Upper Bound (Significance)", f"{upper_bound:.2f}",
+                help="Crossing it means the variant differs from the baseline, in either "
+                     "direction: the test is two-sided.",
+            )
 
             # Note Bonferroni adjustment when multiple variants are present
             if num_variants > 1:
@@ -602,7 +618,7 @@ def analysis_section(df, params):
             # A test heading toward futility is making a decision too — it deserves its own signal.
             if latest_llr >= 0:
                 progress = min((latest_llr / upper_bound) * 100, 100)
-                progress_label = "Progress to Success Boundary"
+                progress_label = "Progress to Significance Boundary"
             else:
                 # Both latest_llr and lower_bound are negative; their ratio is positive.
                 progress = min((latest_llr / lower_bound) * 100, 100)
@@ -617,9 +633,9 @@ def analysis_section(df, params):
             days_elapsed = max((last_date - first_date).days, 1)
             est_days = None
 
-            if latest_llr > 0 and not (
-                latest_llr > upper_bound or latest_llr < lower_bound
-            ):
+            # Only while the variant is ahead: climbing towards the upper
+            # boundary with the variant behind leads to a significant loss.
+            if status == "continue" and latest_llr > 0 and variant_ahead:
                 avg_daily_visitors = latest_vis / days_elapsed
                 llr_per_vis = latest_llr / latest_vis
                 remaining_llr = upper_bound - latest_llr
@@ -629,38 +645,33 @@ def analysis_section(df, params):
                     est_days = est_vis_needed / avg_daily_visitors
                     st.info(
                         f"**Rough Estimate:** Assuming linear growth, you need approx. "
-                        f"**{est_vis_needed:.0f}** more visitors (**{est_days:.1f} days**) to reach success."
+                        f"**{est_vis_needed:.0f}** more visitors (**{est_days:.1f} days**) "
+                        f"to reach the significance boundary."
                     )
 
-            # --- DECISION LOGIC ---
-            if latest_llr > upper_bound:
+            # --- DECISION LOGIC (FOE's status at the latest look) ---
+            if status == "winner":
                 st.success(
-                    f"**Result: SIGNIFICANT POSITIVE** - {variant} is superior. You can stop."
+                    f"**Result: SIGNIFICANT POSITIVE** - {variant} is performing better than "
+                    f"the baseline. You can stop."
                 )
-            elif latest_llr < lower_bound:
-                relative_diff = (
-                    (latest_cr - base_cr) / base_cr if base_cr > 0 else 0
+            elif status == "significant_loss":
+                st.error(
+                    f"**Result: SIGNIFICANT LOSS** - {variant} has crossed the significance "
+                    f"boundary, and it is performing worse than the baseline. Stop the test "
+                    f"and don't roll the variant out."
                 )
-                if relative_diff < -0.05:
-                    st.error(
-                        f"**Result: NEGATIVE IMPACT** - {variant} is noticeably worse than the baseline "
-                        f"({relative_diff:.1%} relative drop). Stop testing."
-                    )
-                elif relative_diff < 0:
-                    st.warning(
-                        f"**Result: FLAT / FUTILITY** - {variant} is practically tied with the baseline. "
-                        f"It will not reach your target lift."
-                    )
-                else:
-                    st.warning(
-                        f"**Result: FLAT / FUTILITY** - {variant} is slightly ahead, "
-                        f"but will not reach your target lift."
-                    )
+            elif status == "loser":
+                st.warning(
+                    f"**Result: FUTILITY** - {variant} has crossed the lower boundary. The data "
+                    f"favour no difference over a difference of the size the test was set up "
+                    f"to detect (its MDE). A smaller effect, positive or negative, is not ruled "
+                    f"out; stopping now gives up on detecting it."
+                )
+            elif status == "cap_reached":
+                st.warning("Maximum sample size reached without a decision.")
             else:
-                if latest_vis >= max_visitors:
-                    st.warning("Maximum sample size reached without a decision.")
-                else:
-                    st.info("INCONCLUSIVE - Continue collecting data.")
+                st.info("INCONCLUSIVE - Continue collecting data.")
 
             # --- REVENUE IMPACT (via the shared FOE BayesianEngine) ---
             revenue_result = revenue_by_label.get(variant)
@@ -731,7 +742,8 @@ def show_documentation():
         #### Benefits of mSPRT
         Compared to fixed-horizon testing, mSPRT has certain advantages.
         * **Stop winners early:** Deploy successful features days or weeks faster.
-        * **Cut losers fast:** Identify "futility" (no chance of winning) early to save traffic and/or money.
+        * **Cut losers fast:** A variant that is significantly worse crosses the upper boundary too, and is flagged as a significant loss.
+        * **Stop flat tests early:** "Futility" means the data favour no difference over one the size of your MDE, so you can stop and save traffic and/or money. A smaller effect is not ruled out.
         * **Rigorous:** Mathematically valid stopping rules, unlike standard z-tests (The mSPRT boundaries are "always-valid.").
         """)
 
@@ -785,8 +797,8 @@ def show_documentation():
             * *Note: These are locked once the test starts to ensure integrity.*
         2.  **Update Regularly:** Come back daily/weekly to input your **cumulative** data.
         3.  **Check the Graph:**
-            * **Upper Limit:** Success! (Reject Null)
-            * **Lower Limit:** Futility/Failure. (Accept Null)
+            * **Upper Limit:** Significant difference (Reject Null). The test is two-sided: check the result card for the direction, a significant win or a significant loss.
+            * **Lower Limit:** Futility. The data favour no difference over one the size of your MDE; a smaller effect is not ruled out.
             * **In Between lines:** Inconclusive - keep testing.
 
         > * **Important:** Data is stored for **42 days (6 weeks)** and then automatically deleted.

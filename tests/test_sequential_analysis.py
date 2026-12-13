@@ -101,3 +101,56 @@ def test_variant_starting_later_than_control_renders(st_log, inputs):
 
     expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, page.TEST_TYPE_MULTI_SAMPLE, 1)]
     assert current_llrs(st_log) == expected
+
+
+# The mSPRT is two-sided: the LLR crosses the upper boundary when the variant
+# is clearly worse too. The decision card must follow FOE's status (which uses
+# the sign of the difference), not the LLR alone.
+
+def results(st_log):
+    return [c for c in st_log if c.method in ("success", "error", "warning", "info")
+            and "Result:" in c.text]
+
+
+def status_of(df, test_type, num_variants=1):
+    return [t.looks[-1].status for t in foe_trajectories(df, test_type, num_variants)]
+
+
+def test_significantly_worse_variant_is_a_loss_not_a_win(st_log, inputs):
+    df = long_df({"Control": (1000, 125), "Variant 1": (1000, 95)})
+    assert status_of(df, page.TEST_TYPE_MULTI_SAMPLE) == ["significant_loss"]
+    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+
+    [result] = results(st_log)
+    assert result.method == "error" and "SIGNIFICANT LOSS" in result.text
+    assert "POSITIVE" not in st_log.texts()
+    assert "to reach the significance boundary" not in st_log.texts()
+
+
+def test_one_sample_worse_than_baseline_is_a_loss(st_log, inputs):
+    df = long_df({"Variant 1": (1000, 70)})
+    assert status_of(df, page.TEST_TYPE_ONE_SAMPLE) == ["significant_loss"]
+    page.analysis_section(df, params(page.TEST_TYPE_ONE_SAMPLE))
+
+    [result] = results(st_log)
+    assert result.method == "error" and "SIGNIFICANT LOSS" in result.text
+
+
+def test_significantly_better_variant_is_a_win(st_log, inputs):
+    df = long_df({"Control": (1000, 100), "Variant 1": (1000, 130)})
+    assert status_of(df, page.TEST_TYPE_MULTI_SAMPLE) == ["winner"]
+    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+
+    [result] = results(st_log)
+    assert result.method == "success" and "SIGNIFICANT POSITIVE" in result.text
+
+
+def test_futility_does_not_claim_the_target_lift_is_out_of_reach(st_log, inputs):
+    df = long_df({"Control": (4000, 400), "Variant 1": (4000, 401)})
+    assert status_of(df, page.TEST_TYPE_MULTI_SAMPLE) == ["loser"]
+    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+
+    [result] = results(st_log)
+    assert "FUTILITY" in result.text
+    assert "is not ruled out" in result.text
+    assert "will not reach" not in st_log.texts()
