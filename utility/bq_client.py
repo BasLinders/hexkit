@@ -24,16 +24,12 @@ from typing import Optional
 
 import streamlit as st
 
-try:
-    from google.oauth2.credentials import Credentials
-    from google.auth.transport.requests import Request
-    from google_auth_oauthlib.flow import Flow
-    from google.cloud import bigquery          # type: ignore[import-untyped]
-    from google.cloud import resourcemanager_v3  # type: ignore[import-untyped]
-    import pandas as pd
-    DEPS_AVAILABLE = True
-except ImportError:
-    DEPS_AVAILABLE = False
+import pandas as pd
+from google.auth.transport.requests import Request
+from google.cloud import bigquery          # type: ignore[import-untyped]
+from google.cloud import resourcemanager_v3  # type: ignore[import-untyped]
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import Flow
 
 # ---------------------------------------------------------------------------
 # foe.data backend
