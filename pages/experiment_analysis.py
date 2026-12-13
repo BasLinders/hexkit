@@ -12,7 +12,6 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import matplotlib.ticker as mticker
 from matplotlib import colormaps
-import plotly.graph_objects as go
 from scipy.stats import norm
 import math
 from dataclasses import dataclass
@@ -635,7 +634,7 @@ def plot_uplift_histograms(uplift_distributions, observed_uplifts):
             return min(int(np.ceil((np.max(data) - np.min(data)) / bin_width_fd)), 200)
 
         num_bins = calculate_optimal_bins(diffs_percentage)
-        n, bins, patches = ax.hist(diffs_percentage, bins=num_bins, edgecolor='black', alpha=0.6)
+        _, _, patches = ax.hist(diffs_percentage, bins=num_bins, edgecolor='black', alpha=0.6)
 
         for patch in patches:
             if patch.get_x() < 0:
@@ -1097,59 +1096,6 @@ def render_variance_reduction_ui() -> float:
     return reduction_factor
 
 
-def plot_variance_adjusted_comparison(results, visitor_counts) -> go.Figure:
-    """
-    Plots the probability density curves for each variant after variance
-    adjustment. The title reflects the direction of adjustment (reduction
-    or inflation) based on the dispersion ratio φ.
-    """
-    fig = go.Figure()
-
-    all_means = np.array(results['conversion_rates'])
-    all_ses = np.array(results['standard_errors'])
-    reach = 4 * np.maximum(all_ses, 1e-9)
-    plot_min = np.min(all_means - reach)
-    plot_max = np.max(all_means + reach)
-    x_min = max(0.0, plot_min)
-    x_max = min(1.0, plot_max)
-    x = np.linspace(x_min, x_max, 500)
-
-    colors = ['#636EFA', '#EF553B', '#00CC96', '#AB63FA', '#FFA15A']
-    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-
-    for i in range(results['num_variants']):
-        cr = results['conversion_rates'][i]
-        se = results['standard_errors'][i]
-        y = norm.pdf(x, cr, se)
-        label = f"Variant {alphabet[i]} (Control)" if i == 0 else f"Variant {alphabet[i]}"
-
-        fig.add_trace(go.Scatter(
-            x=x, y=y,
-            mode='lines',
-            name=label,
-            line=dict(color=colors[i % len(colors)], width=3),
-            fill='tozeroy'
-        ))
-
-    rf = results['reduction_factor']
-    if rf < 1.0:
-        adjustment_label = f"SE Reduced by {(1 - rf) * 100:.1f}% (φ = {rf:.2f})"
-    elif rf > 1.0:
-        adjustment_label = f"SE Inflated by {(rf - 1) * 100:.1f}% (φ = {rf:.2f})"
-    else:
-        adjustment_label = "No Variance Adjustment Applied"
-
-    fig.update_layout(
-        title=f"Probability Density - Variance Adjustment: {adjustment_label}",
-        xaxis_title="Conversion Rate",
-        yaxis_title="Probability Density",
-        template="plotly_white",
-        hovermode="x unified"
-    )
-
-    return fig
-
-
 def calculate_time_savings(reduction_factor, days_running) -> float:
     """
     Estimates how many additional days would have been needed to achieve
@@ -1482,7 +1428,6 @@ def display_frequentist_summary(
     p_values = results['p_values']
     insufficient_data = results['insufficient_data']
     conversion_rates = results['conversion_rates']
-    sidak_alpha = results['sidak_alpha']
     alpha_unadjusted = results['alpha']
     tail = results['tail']
     non_inferiority = results['non_inferiority']

@@ -41,7 +41,6 @@ PROVIDED_BY = {
     "requests": {"requests"},
     "scipy": {"scipy"},
     "seaborn": {"seaborn"},
-    "sklearn": {"scikit-learn"},
     "st_supabase_connection": {"st_supabase_connection"},
     "statsmodels": {"statsmodels"},
     "streamlit": {"streamlit"},

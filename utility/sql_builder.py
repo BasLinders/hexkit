@@ -828,8 +828,6 @@ def _native_build_continuous(p: ContinuousParams, limit: int = 0) -> str:
         case_lines.append(f"      WHEN exp_variant_string {op} '{v.string}' THEN '{v.label}'")
     case_block = "\n".join(case_lines)
 
-    device_where = "" if p.device_filter == "all" else f"AND dd.primary_device = '{p.device_filter}'"
-
     join_type = "INNER JOIN" if p.query_mode == "revenue_only" else "LEFT JOIN"
 
     limit_clause = f"\nLIMIT {limit}" if limit else ""
@@ -1629,9 +1627,6 @@ def _native_build_sequential(p: SequentialParams, limit: int = 0) -> str:
 
     cumulative_table = f"`{p.cumulative_table}`" if p.cumulative_table else "`project.dataset.cumulative_test_data`"
 
-    persistence_create = ""
-    persistence_reset = ""
-    persistence_insert = ""
     persistence_flag = str(p.use_persistence).upper()
     reset_flag = str(p.reset_cumulative_data).upper()
 

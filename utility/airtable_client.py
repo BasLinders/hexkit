@@ -7,7 +7,7 @@ raising, since callers are Streamlit pages that just want to show st.error().
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 import requests
 import streamlit as st
