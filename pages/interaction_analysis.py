@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 from scipy.stats import norm
+from foe.core.models import InteractionTerm
 from foe.interaction import InteractionEngine
 
 # ---------------------------------------------------------------------------
@@ -27,18 +28,18 @@ _Z_CRIT = float(norm.ppf(1 - ALPHA / 2))
 NOT_ESTIMABLE = "Not estimable"
 
 
-def _is_estimable(r: Dict[str, Any]) -> bool:
+def _is_estimable(r: InteractionTerm) -> bool:
     """False for a term the data can't estimate (a missing variant combination).
 
     FOE returns nan coefficient / std_err / p_value for such a term (and its
     is_significant is False only because nan < alpha is False), so it must be
     called neither significant nor non-significant.
     """
-    return math.isfinite(r["coefficient"]) and math.isfinite(r["std_err"])
+    return math.isfinite(r.coefficient) and math.isfinite(r.std_err)
 
 
-def _is_significant(r: Dict[str, Any]) -> bool:
-    return _is_estimable(r) and r["p_value"] < ALPHA
+def _is_significant(r: InteractionTerm) -> bool:
+    return _is_estimable(r) and r.p_value < ALPHA
 
 
 # ---------------------------------------------------------------------------
@@ -204,35 +205,35 @@ def _format_p(p: float) -> str:
     return f"{p:.4f}"
 
 
-def render_model_summary(results: List[Dict[str, Any]]) -> None:
+def render_model_summary(results: List[InteractionTerm]) -> None:
     """
     Renders the coefficient summary table and interaction analysis section.
 
-    `results` is the list of per-term dicts returned by
+    `results` is the list of InteractionTerm models returned by
     InteractionEngine.run_interaction_analysis (term, raw_term, coefficient,
     std_err, z_score, p_value, is_significant, conclusion).
     """
     summary_df = pd.DataFrame(
         [
             {
-                "Coef.": r["coefficient"],
-                "Std.Err.": r["std_err"],
-                "z": r["z_score"],
+                "Coef.": r.coefficient,
+                "Std.Err.": r.std_err,
+                "z": r.z_score,
             }
             for r in results
         ],
-        index=[r["term"] for r in results],
+        index=[r.term for r in results],
     ).astype(float).round(4)
     # Format p-values separately: with large samples they are often far below
     # 1e-4 and would otherwise round to a misleading 0.
-    summary_df["P>|z|"] = [_format_p(r["p_value"]) for r in results]
+    summary_df["P>|z|"] = [_format_p(r.p_value) for r in results]
 
     st.write("### Model Summary")
     st.dataframe(summary_df, width="stretch")
 
     # --- Interaction analysis -----------------------------------------------
     significant_interactions = [
-        r for r in results if ":" in r["raw_term"] and _is_significant(r)
+        r for r in results if ":" in r.raw_term and _is_significant(r)
     ]
     not_estimable = [r for r in results if not _is_estimable(r)]
 
@@ -240,7 +241,7 @@ def render_model_summary(results: List[Dict[str, Any]]) -> None:
     if not_estimable:
         st.info(
             "Not estimable (neither significant nor non-significant): "
-            + ", ".join(f"**{r['term']}**" for r in not_estimable)
+            + ", ".join(f"**{r.term}**" for r in not_estimable)
             + ". The data lacks the variant combinations needed to separate these terms."
         )
     if significant_interactions:
@@ -248,10 +249,10 @@ def render_model_summary(results: List[Dict[str, Any]]) -> None:
             f"Detected **{len(significant_interactions)}** significant interaction(s):"
         )
         for r in significant_interactions:
-            direction = "Positive (Synergy) 📈" if r["coefficient"] > 0 else "Negative (Clash) 📉"
+            direction = "Positive (Synergy) 📈" if r.coefficient > 0 else "Negative (Clash) 📉"
             st.write(
-                f"- **{r['term']}** — p={r['p_value']:.2e}, "
-                f"Coef: {r['coefficient']:.4f} ({direction})"
+                f"- **{r.term}** — p={r.p_value:.2e}, "
+                f"Coef: {r.coefficient:.4f} ({direction})"
             )
     elif not_estimable:
         st.success("No significant interactions among the estimable terms.")
@@ -259,7 +260,7 @@ def render_model_summary(results: List[Dict[str, Any]]) -> None:
         st.success("No significant test interactions detected.")
 
 
-def render_forest_plot(results: List[Dict[str, Any]]) -> None:
+def render_forest_plot(results: List[InteractionTerm]) -> None:
     """
     Forest plot of all coefficients (excluding the intercept/baseline term).
 
@@ -272,10 +273,10 @@ def render_forest_plot(results: List[Dict[str, Any]]) -> None:
         "A line crossing 0 means the effect is not statistically significant."
     )
 
-    terms = [r for r in results if r["term"] != "Baseline (Control Group)"]
+    terms = [r for r in results if r.term != "Baseline (Control Group)"]
     # A nan coefficient has no position on the axis, and its nan CI would
     # otherwise be coloured as significant (nan <= 0 is False).
-    skipped = [r["term"] for r in terms if not _is_estimable(r)]
+    skipped = [r.term for r in terms if not _is_estimable(r)]
     terms = [r for r in terms if _is_estimable(r)]
     if skipped:
         st.caption(f"Not shown ({NOT_ESTIMABLE.lower()}): {', '.join(skipped)}.")
@@ -285,10 +286,10 @@ def render_forest_plot(results: List[Dict[str, Any]]) -> None:
 
     plot_df = pd.DataFrame(
         {
-            "Feature": [r["term"] for r in terms],
-            "Coefficient": [r["coefficient"] for r in terms],
-            "Lower": [r["coefficient"] - _Z_CRIT * r["std_err"] for r in terms],
-            "Upper": [r["coefficient"] + _Z_CRIT * r["std_err"] for r in terms],
+            "Feature": [r.term for r in terms],
+            "Coefficient": [r.coefficient for r in terms],
+            "Lower": [r.coefficient - _Z_CRIT * r.std_err for r in terms],
+            "Upper": [r.coefficient + _Z_CRIT * r.std_err for r in terms],
         }
     ).sort_values("Coefficient")
 
@@ -321,13 +322,13 @@ def render_forest_plot(results: List[Dict[str, Any]]) -> None:
     plt.close(fig)
 
 
-def render_interaction_table(results: List[Dict[str, Any]]) -> None:
+def render_interaction_table(results: List[InteractionTerm]) -> None:
     """
     Displays a table of all interaction-term coefficients and their p-values.
     """
     st.write("### Interaction Term Details")
 
-    interaction_terms = [r for r in results if ":" in r["raw_term"]]
+    interaction_terms = [r for r in results if ":" in r.raw_term]
     if not interaction_terms:
         st.info("No interaction terms found in the model.")
         return
@@ -337,7 +338,7 @@ def render_interaction_table(results: List[Dict[str, Any]]) -> None:
         if not _is_estimable(r):
             rows.append(
                 {
-                    "Interaction": r["term"],
+                    "Interaction": r.term,
                     "Coefficient": None,
                     "p-value": NOT_ESTIMABLE,
                     "CI Lower": None,
@@ -347,17 +348,17 @@ def render_interaction_table(results: List[Dict[str, Any]]) -> None:
                 }
             )
             continue
-        lower = r["coefficient"] - _Z_CRIT * r["std_err"]
-        upper = r["coefficient"] + _Z_CRIT * r["std_err"]
+        lower = r.coefficient - _Z_CRIT * r.std_err
+        upper = r.coefficient + _Z_CRIT * r.std_err
         rows.append(
             {
-                "Interaction": r["term"],
-                "Coefficient": round(r["coefficient"], 4),
-                "p-value": _format_p(r["p_value"]),
+                "Interaction": r.term,
+                "Coefficient": round(r.coefficient, 4),
+                "p-value": _format_p(r.p_value),
                 "CI Lower": round(lower, 4),
                 "CI Upper": round(upper, 4),
                 "Significant": "✅" if _is_significant(r) else "—",
-                "Direction": "Synergy 📈" if r["coefficient"] > 0 else "Clash 📉",
+                "Direction": "Synergy 📈" if r.coefficient > 0 else "Clash 📉",
             }
         )
 

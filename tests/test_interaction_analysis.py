@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 
 import pages.interaction_analysis as page
+from foe.core.models import InteractionTerm
 from foe.interaction import InteractionEngine
 
 SEPARATION = (
@@ -65,15 +66,15 @@ def test_clean_saturated_fit_has_no_warnings():
     results, warnings = fit(two(), ["t1", "t2"])
     assert warnings == []
     # FOE's pinned values (matching R's glm, binomial).
-    assert results[1]["raw_term"] == "C(t1)[T.B]"
-    assert results[1]["coefficient"] == pytest.approx(0.10052809190526944, rel=1e-8)
-    assert results[1]["std_err"] == pytest.approx(0.05119172643353522, rel=1e-8)
+    assert results[1].raw_term == "C(t1)[T.B]"
+    assert results[1].coefficient == pytest.approx(0.10052809190526944, rel=1e-8)
+    assert results[1].std_err == pytest.approx(0.05119172643353522, rel=1e-8)
 
 
 def test_missing_combination_returns_nan_term_with_warning():
     results, warnings = fit(three_tests().iloc[:-1], ["t1", "t2", "t3"])
     last = results[-1]
-    assert all(math.isnan(last[k]) for k in ("coefficient", "std_err", "z_score", "p_value"))
+    assert all(math.isnan(getattr(last, k)) for k in ("coefficient", "std_err", "z_score", "p_value"))
     assert len(warnings) == 1 and warnings[0].startswith(f"Not estimable: {THREE_WAY}")
 
 
@@ -135,7 +136,7 @@ def test_forest_plot_skips_nan_terms(st_log):
 
 def test_confounded_design_renders_with_two_nan_terms(st_log):
     results, warnings = fit(confounded(), ["t1", "t2"])
-    assert [math.isnan(r["coefficient"]) for r in results] == [False, False, True, True]
+    assert [math.isnan(r.coefficient) for r in results] == [False, False, True, True]
     assert warnings[0].startswith("Not estimable: t2 (B), t1 (B) & t2 (B)")
 
     page.render_model_summary(results)
@@ -145,11 +146,14 @@ def test_confounded_design_renders_with_two_nan_terms(st_log):
 
 
 def test_only_nan_terms_skips_the_plot(st_log):
+    # Only the fields the page reads; model_construct skips analysis_settings.
     results = [
-        {"term": "Baseline (Control Group)", "raw_term": "Intercept", "coefficient": -2.0,
-         "std_err": 0.1, "z_score": -20.0, "p_value": 0.0},
-        {"term": "t1 (B)", "raw_term": "C(t1)[T.B]", "coefficient": float("nan"),
-         "std_err": float("nan"), "z_score": float("nan"), "p_value": float("nan")},
+        InteractionTerm.model_construct(
+            term="Baseline (Control Group)", raw_term="Intercept", coefficient=-2.0,
+            std_err=0.1, z_score=-20.0, p_value=0.0),
+        InteractionTerm.model_construct(
+            term="t1 (B)", raw_term="C(t1)[T.B]", coefficient=float("nan"),
+            std_err=float("nan"), z_score=float("nan"), p_value=float("nan")),
     ]
     page.render_forest_plot(results)
     assert "No estimable terms to plot." in st_log.texts("info")
