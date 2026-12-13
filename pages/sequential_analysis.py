@@ -360,19 +360,29 @@ def analysis_section(df, params):
     p0_param = params.get("p0", 0.10)
 
     # Runs the LLR/power trajectory for every variant in one pass via the
-    # shared FOE SequentialEngine (foe.sequential.operations), instead of a
-    # page-local mSPRT implementation.
-    trajectory_df = sequential_engine.process_test_trajectory(
-        df=df,
-        test_type=foe_test_type,
-        tau=tau_param,
-        alpha=alpha,
-        beta=beta,
-        num_variants=num_variants,
-        baseline_cr=p0_param if test_type == TEST_TYPE_ONE_SAMPLE else None,
-        max_visitors=max_visitors,
-        control_group_name="Control",
-    )
+    # shared FOE SequentialEngine (foe.sequential), instead of a page-local
+    # mSPRT implementation. FOE returns one SequentialTrajectory per
+    # challenger; input with nothing to analyse yet (no control rows in a
+    # two-sample test, no challenger) raises ValueError.
+    try:
+        trajectories = sequential_engine.process_test_trajectory(
+            df=df,
+            test_type=foe_test_type,
+            tau=tau_param,
+            alpha=alpha,
+            beta=beta,
+            num_variants=num_variants,
+            baseline_cr=p0_param if test_type == TEST_TYPE_ONE_SAMPLE else None,
+            max_visitors=max_visitors,
+            control_group_name="Control",
+        )
+    except ValueError as exc:
+        if test_type == TEST_TYPE_MULTI_SAMPLE:
+            st.warning(f"Waiting for data for Control and every variant. ({exc})")
+        else:
+            st.warning(f"Waiting for data. ({exc})")
+        return
+    trajectory_by_variant = {t.variant_name: t.to_frame() for t in trajectories}
 
     # --- BUSINESS IMPACT SETTINGS (ad-hoc, does not affect the locked test) ---
     with st.expander("💰 Revenue Impact Settings (optional)", expanded=False):
@@ -507,13 +517,11 @@ def analysis_section(df, params):
                 revenue_unavailable_reason = "error"
 
     for variant in variants_to_test:
-        merged = (
-            trajectory_df[trajectory_df["variant_name"] == variant]
-            .sort_values("measurement_date")
-            .reset_index(drop=True)
-        )
+        merged = trajectory_by_variant.get(variant)
+        if merged is not None:
+            merged = merged.sort_values("measurement_date").reset_index(drop=True)
 
-        if merged.empty:
+        if merged is None or merged.empty:
             if test_type == TEST_TYPE_MULTI_SAMPLE:
                 st.warning(
                     f"Waiting for aligned Control & Variant dates for {variant}."
@@ -523,20 +531,19 @@ def analysis_section(df, params):
             continue
 
         if test_type == TEST_TYPE_MULTI_SAMPLE:
-            latest_vis = merged.iloc[-1]["visitors_var"]
-            latest_conv = merged.iloc[-1]["conversions_var"]
-            base_vis = merged.iloc[-1]["visitors_ctrl"]
+            latest_vis = merged.iloc[-1]["visitors"]
+            latest_conv = merged.iloc[-1]["conversions"]
+            base_vis = merged.iloc[-1]["control_visitors"]
             base_cr = (
-                merged.iloc[-1]["conversions_ctrl"] / base_vis if base_vis > 0 else 0
+                merged.iloc[-1]["control_conversions"] / base_vis if base_vis > 0 else 0
             )
         else:
             latest_vis = merged.iloc[-1]["visitors"]
             latest_conv = merged.iloc[-1]["conversions"]
             base_cr = p0_param
 
-        vis_col = "visitors_var" if "visitors_var" in merged.columns else "visitors"
         chart_data.append(
-            merged[["measurement_date", "variant_name", "llr", vis_col]]
+            merged[["measurement_date", "variant_name", "llr", "visitors"]]
         )
         power_data.append(
             merged[["measurement_date", "variant_name", "power"]]
@@ -708,10 +715,6 @@ def analysis_section(df, params):
 
     if chart_data:
         final_chart_df = pd.concat(chart_data)
-        if "visitors_var" in final_chart_df.columns:
-            final_chart_df = final_chart_df.rename(
-                columns={"visitors_var": "visitors"}
-            )
         show_visualization(final_chart_df, upper_bound, lower_bound)
 
     if power_data:

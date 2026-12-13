@@ -36,9 +36,9 @@ def calculate_srm(visitor_counts, expected_proportions):
     expected_counts = [total_visitors * (p / sum_props) for p in expected_proportions]
 
     return {
-        "p_value": result["p_value"],
+        "p_value": result.p_value,
         "expected_counts": expected_counts,
-        "is_mismatch": result["is_mismatch"],
+        "is_mismatch": result.is_mismatch,
     }
 
 def initialize_state(num_variants):

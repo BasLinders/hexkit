@@ -16,7 +16,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 REQUIREMENTS = (REPO / "requirements.txt").read_text()
-FOE_COMMIT = "a867efc1d5d06de2c0513dce2696085f4cb4cc12"
+# The FOE ref requirements.txt pins: a release tag (e.g. "v3.0.0") or a full commit SHA.
+FOE_REF = "b6a4c5e5817d6891b719f8be3befbd9b2c99b028"
 
 LOCAL = {"pages", "utility", "hidden_pages"}
 
@@ -75,9 +76,9 @@ def _imports(path: Path) -> set:
     return found
 
 
-def test_foe_pinned_to_expected_commit():
-    pins = re.findall(r"first-order-engine\.git@([0-9a-f]{40})", REQUIREMENTS)
-    assert pins == [FOE_COMMIT]
+def test_foe_pinned_to_expected_ref():
+    pins = re.findall(r"first-order-engine\.git@([^\s#;\]]+)", REQUIREMENTS)
+    assert pins == [FOE_REF]
 
 
 def test_every_third_party_import_is_a_hexkit_requirement():

@@ -1268,7 +1268,7 @@ def calculate_frequentist_statistics(
     srm = SRMEngine.calculate_chi_squared(
         observed=list(visitor_counts), expected=[1.0] * num_variants, alpha=0.01
     )
-    srm_p_value = srm["p_value"]
+    srm_p_value = srm.p_value
 
     # One-sided non-inferiority test for every challenger, via FOE. The SEs
     # already include the overdispersion reduction_factor. A zero SE returns
@@ -1308,7 +1308,7 @@ def calculate_frequentist_statistics(
         "insufficient_data": insufficient_data,
         "synthesis_warnings": synthesis_warnings,
         "srm_p_value": srm_p_value,
-        "srm_mismatch": srm["is_mismatch"],
+        "srm_mismatch": srm.is_mismatch,
         "sidak_alpha": sidak_alpha,
         "alpha": alpha,
         "confidence_level": confidence_level,
