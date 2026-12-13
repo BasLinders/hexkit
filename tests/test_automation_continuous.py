@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 import pages.automation as automation
-from conftest import GROUP_COL, gamma_with_mean, per_visitor
+from conftest import GROUP_COL, per_visitor
 from foe.continuous import ContinuousMetricEngine
 from utility.automation_engine import (
     central_percentile_label,

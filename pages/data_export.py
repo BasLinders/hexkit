@@ -16,7 +16,6 @@ from utility.bq_client import (
     df_to_csv_bytes,
     export_to_sheets,
     autodetect_variants,
-    autodetect_kpis,
 )
 from utility.bq_ui_components import (
     render_gcp_credentials_gate,
@@ -26,7 +25,6 @@ from utility.bq_ui_components import (
     render_kpi_checkboxes,
     render_user_filter,
     render_sql_viewer,
-    render_export_options,
     render_combined_execution_gate,
 )
 from utility.sql_builder import (
@@ -40,7 +38,6 @@ from utility.sql_builder import (
     build_baseline,
     build_sequential,
     build_interaction,
-    build_autodetect_variants_query,
     experiment_shared_scan_flags,
     build_shared_scan_select,
     build_binomial_from_shared_scan,
@@ -643,11 +640,6 @@ def _render_execution_gate(
     # Progress bar + contextual labels
     if not usage["error"]:
         used_pct   = usage["used_pct"] / 100          # st.progress expects 0.0–1.0
-        bar_colour = (
-            "normal" if usage["used_pct"] < 75
-            else "inverse" if usage["used_pct"] < 90
-            else "off"
-        )
         st.progress(
             min(used_pct, 1.0),
             text=(

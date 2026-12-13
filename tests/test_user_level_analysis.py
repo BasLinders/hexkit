@@ -10,14 +10,12 @@ business case takes its significance from the test of means only.
 import io
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import pages.user_level_analysis as ula
-from conftest import GROUP_COL, gamma_with_mean, make_df, per_visitor
+from conftest import gamma_with_mean, make_df, per_visitor
 from foe.continuous import ContinuousMetricEngine
 from foe.core.models import (
-    AnalysisUnit,
     ContinuousApproach,
     ContinuousMetricConfig,
     PairwiseComparisonResult,
