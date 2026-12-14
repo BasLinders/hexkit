@@ -768,24 +768,33 @@ def _distribution_plot_frame(frame, kpi, unit):
 
     Per-visitor revenue is heavily zero-inflated (most visitors don't convert),
     which crushes the box plot to a flat line at 0 and the histogram to a single
-    spike — no axis scaling fixes that, because the quartiles really are 0. In
-    per-visitor mode we therefore chart only the converting (non-zero) rows so
-    the spend distribution is legible, and return a note saying how many zeros
-    were set aside (they remain in the statistical test). The window is +/- 3.5
+    spike — no axis scaling fixes that, because the quartiles really are 0. We
+    therefore chart only the non-zero rows in both modes and return a note
+    saying how many zeros were set aside. Per visitor they remain in the
+    statistical test; per transaction the analysis drops them as well, so the
+    chart matches the tested data. The window is +/- 3.5
     std around the mean of the plotted rows, floored at 0 only for non-negative
     data so genuine negatives (e.g. profit) stay visible.
     """
-    if unit == "per_visitor":
-        plot_frame = frame[frame[kpi] != 0]
-        n_zero = len(frame) - len(plot_frame)
+    plot_frame = frame[frame[kpi] != 0]
+    n_zero = len(frame) - len(plot_frame)
+    if not n_zero:
+        note = None
+    elif unit == "per_visitor":
         note = (
             f"Showing the {len(plot_frame):,} converting (non-zero) rows; "
             f"{n_zero:,} zero-value visitors are omitted from this chart for "
             f"readability (they remain included in the statistical test)."
-        ) if n_zero else None
+        )
     else:
-        plot_frame = frame
-        note = None
+        # Per transaction: the analysis itself drops zero rows (they are not
+        # orders), so the chart must too — otherwise a file with many zero
+        # rows collapses the box plot to 0 and the histogram to one bar.
+        note = (
+            f"Showing the {len(plot_frame):,} non-zero rows; {n_zero:,} zero-value "
+            f"(non-order) rows are omitted, as they are excluded from the "
+            f"per-transaction analysis."
+        )
 
     series = plot_frame[kpi]
     if len(series) < 2:
