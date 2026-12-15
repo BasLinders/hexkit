@@ -11,9 +11,10 @@ business case.
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import norm
 
 import pages.automation as automation
-from conftest import GROUP_COL, per_visitor
+from conftest import GROUP_COL, gamma_with_mean, per_visitor
 from foe.continuous import ContinuousMetricEngine
 from foe.core.models import AnalysisUnit, ContinuousMetricConfig
 from utility.automation_engine import (
@@ -298,8 +299,68 @@ def test_results_block_tolerates_results_saved_before_the_update(st_log, session
     cont = run(equal_means_frame, mode="rpv")
     for key in ("distribution_test_name", "distribution_p_value",
                 "distribution_is_significant", "gof_p_values", "two_part", "warnings",
-                "interval_method", "mean_comparison", "heavy_tail_note"):
+                "interval_method", "mean_comparison", "heavy_tail_note",
+                "route_note", "test_reason"):
         cont.pop(key)
     _render(session_state, cont)
     assert "Distribution test" not in st_log.texts()
     assert "of visitors have no revenue" not in st_log.texts()
+
+
+# ---------------------------------------------------------------------------
+# Why the heuristic route used this test (route_note)
+# ---------------------------------------------------------------------------
+
+def test_route_note_lognormal_is_the_preferred_test():
+    rng = np.random.default_rng(51)
+    cont = run(bq_frame({"A": rng.lognormal(3.0, 0.8, 300), "B": rng.lognormal(3.0, 0.8, 300)}),
+               mode="rpt")
+    assert cont["test_name"] == "Lognormal test of means"
+    assert "preferred test" in cont["route_note"]
+
+
+def test_route_note_welch_on_large_similar_variants_is_usually_reliable(equal_means_frame):
+    for mode in ("rpt", "rpv"):
+        cont = run(equal_means_frame, mode=mode)
+        assert cont["test_name"] == "Welch's ANOVA"
+        assert "usually reliable" in cont["route_note"]
+        assert "provisional" not in cont["route_note"]
+
+
+@pytest.mark.parametrize("n_a, n_b, reason", [
+    (60, 60, "only 60 positive values"),
+    (600, 200, "differ in size (3.0 : 1)"),
+])
+def test_route_note_welch_on_small_or_unequal_variants_is_provisional(n_a, n_b, reason):
+    rng = np.random.default_rng(52)
+    cont = run(bq_frame({"A": gamma_with_mean(rng, 0.5, 100.0, n_a),
+                         "B": gamma_with_mean(rng, 0.5, 100.0, n_b)}), mode="rpt")
+    assert cont["test_name"] == "Welch's ANOVA" and not cont["is_significant"]
+    assert cont["heavy_tail_note"] is None  # that note is for significant results only
+    assert "provisional" in cont["route_note"] and reason in cont["route_note"]
+    assert "User Level Analysis" in cont["route_note"]
+
+
+def test_route_note_leaves_the_provisional_warning_to_the_heavy_tail_note():
+    rng = np.random.default_rng(53)
+    cont = run(bq_frame({"A": gamma_with_mean(rng, 0.5, 50.0, 80),
+                         "B": gamma_with_mean(rng, 0.5, 150.0, 80)}), mode="rpt")
+    assert cont["test_name"] == "Welch's ANOVA" and cont["is_significant"]
+    assert "provisional" in cont["heavy_tail_note"]
+    assert "provisional" not in cont["route_note"]
+    assert "User Level Analysis" in cont["route_note"]
+
+
+@pytest.mark.parametrize("sd_b, test_name", [(10, "Standard ANOVA"), (12.5, "Welch's ANOVA")])
+def test_route_note_normal_data_get_the_standard_test(sd_b, test_name):
+    z = norm.ppf((np.arange(300) + 0.5) / 300)
+    cont = run(bq_frame({"A": 200 + 10 * z, "B": 200 + sd_b * z}), mode="rpt")
+    assert cont["test_name"] == test_name
+    assert "look normal" in cont["route_note"]
+
+
+def test_results_block_shows_the_route_note_and_reason(st_log, session_state, equal_means_frame):
+    _render(session_state, run(equal_means_frame, mode="rpt"))
+    assert "Welch's test was used" in st_log.texts("caption")
+    used = next(c for c in st_log if c.method == "metric" and c.args[0] == "Test used")
+    assert "lognormal test does not apply" in used.kwargs["help"]
