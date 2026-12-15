@@ -6,6 +6,7 @@ import statsmodels.formula.api as smf
 import seaborn as sns
 import matplotlib.pyplot as plt
 import streamlit as st
+from scipy import stats
 
 from foe.continuous import ContinuousMetricEngine
 from foe.core.models import (
@@ -862,6 +863,59 @@ def _read_csv_cached(uploaded_file):
     return pd.read_csv(uploaded_file, sep=sep)
 
 
+LOG_QQ_MAX_POINTS = 2000  # per variant; evenly spaced quantiles, so the tails stay in
+LOG_QQ_MIN_POSITIVE = 8   # FOE's lognormal check needs 8 positive values per variant
+
+
+def _log_qq_points(frame, kpi):
+    """Per variant: normal quantiles against the standardized logs of its positive values.
+
+    This is what FOE's lognormal check looks at (D'Agostino's test on the logs
+    of each variant's positive values). Each variant is standardized on its
+    own, so all variants share the 45° line. Variants with fewer than
+    LOG_QQ_MIN_POSITIVE positive values or no spread are left out. Returns
+    {label: (theoretical, sample)}; empty if the KPI has negative values.
+    """
+    values = pd.to_numeric(frame[kpi], errors="coerce")
+    if (values < 0).any():
+        return {}
+    points = {}
+    for label, group in values.groupby(frame[GROUP_COL].astype(str)):
+        logs = np.sort(np.log(group[group > 0].to_numpy(dtype=float)))
+        if len(logs) < LOG_QQ_MIN_POSITIVE or logs.std(ddof=1) == 0:
+            continue
+        z = (logs - logs.mean()) / logs.std(ddof=1)
+        theoretical = stats.norm.ppf((np.arange(1, len(z) + 1) - 0.5) / len(z))
+        if len(z) > LOG_QQ_MAX_POINTS:
+            keep = np.unique(np.linspace(0, len(z) - 1, LOG_QQ_MAX_POINTS).round().astype(int))
+            z, theoretical = z[keep], theoretical[keep]
+        points[label] = (theoretical, z)
+    return points
+
+
+def _render_log_qq(points):
+    """QQ plot of the log positive values per variant (see _log_qq_points)."""
+    fig, ax = plt.subplots()
+    colors = sns.color_palette("hls", len(points))
+    for color, (label, (theoretical, sample)) in zip(colors, sorted(points.items())):
+        ax.scatter(theoretical, sample, s=10, alpha=0.4, color=color, label=label)
+    lims = [min(t.min() for t, _ in points.values()), max(t.max() for t, _ in points.values())]
+    ax.plot(lims, lims, color="black", linewidth=1)
+    ax.set_title("Lognormal QQ Plot (log of positive values, per variant)")
+    ax.set_xlabel("Theoretical normal quantiles")
+    ax.set_ylabel("Standardized log values")
+    ax.legend(title="Variant", fontsize="small")
+    st.pyplot(fig)
+    st.caption(
+        "Points along the line: the variant's positive values look lognormal, so the "
+        "Heuristic route can use the lognormal test of means (FOE checks this per "
+        "variant with D'Agostino's test on the logs). Right end bending above the "
+        "line: a heavier tail than lognormal — the case where tests of means reject "
+        "too often with small variants. Zeros are left out."
+    )
+    plt.clf()
+
+
 def _distribution_plot_frame(frame, kpi, unit):
     """Pick the rows and y-axis window for the distribution charts.
 
@@ -1268,6 +1322,17 @@ def run():
             num_variants = len(processed_df['experience_variant_label'].unique())
             proc_plot_df, processed_min, processed_max, proc_note = _distribution_plot_frame(processed_df, kpi, unit)
 
+            # QQ plot: for non-negative, non-count KPIs (revenue) the logs of the
+            # positive values, which is what decides the lognormal test; for
+            # negative values (profit) or count KPIs the OLS residuals.
+            kpi_values = pd.to_numeric(processed_df[kpi], errors="coerce").dropna()
+            is_count = (
+                analysis_approach == "Heuristic (Auto-detect)"
+                and ContinuousMetricEngine.is_count_kpi(
+                    kpi_values, count_max_unique, count_max_unique_ratio / 100.0)
+            )
+            log_qq = {} if is_count else _log_qq_points(processed_df, kpi)
+
             rfcol1, rfcol2 = st.columns(2)
 
             with rfcol1:
@@ -1282,7 +1347,13 @@ def run():
                     st.caption(proc_note)
                 plt.clf()
 
-                if model_after is not None:
+                if log_qq:
+                    _render_log_qq(log_qq)
+                    left_out = sorted(set(processed_df[GROUP_COL].astype(str)) - set(log_qq))
+                    if left_out:
+                        st.caption(f"Not shown (fewer than {LOG_QQ_MIN_POSITIVE} positive "
+                                   f"values or no spread): {', '.join(left_out)}.")
+                elif model_after is not None:
                     #st.write("### Refitted QQ Plot")
                     influence = model_after.get_influence()
                     std_residuals = pd.Series(influence.resid_studentized_internal)

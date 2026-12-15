@@ -533,3 +533,52 @@ def test_two_part_spend_not_computable_says_could_not_be_tested(st_log):
     assert table.loc["Spend per buyer", "p-value"] == "could not be tested"
     assert table.loc["Spend per buyer", "Statistic"] == "—"
     assert table.loc["Spend per buyer", "Significant"] == "—"
+
+
+# ---------------------------------------------------------------------------
+# Lognormal QQ plot
+# ---------------------------------------------------------------------------
+
+def test_log_qq_points_follow_the_line_on_lognormal_data():
+    rng = np.random.default_rng(40)
+    df = make_df({"A": rng.lognormal(3.0, 0.8, 500), "B": rng.lognormal(3.4, 1.2, 300)})
+    points = ula._log_qq_points(df, KPI)
+
+    assert set(points) == {"A", "B"}
+    for theoretical, sample in points.values():
+        assert np.corrcoef(theoretical, sample)[0, 1] > 0.99
+        assert np.all(np.diff(sample) >= 0)
+
+
+def test_log_qq_points_show_a_heavier_tail_above_the_line():
+    rng = np.random.default_rng(41)
+    pareto = (rng.pareto(1.5, 2000) + 1) * 20  # power-law tail: heavier than lognormal
+    theoretical, sample = ula._log_qq_points(make_df({"A": pareto}), KPI)["A"]
+    assert sample[-1] > theoretical[-1]
+
+
+def test_log_qq_points_skip_zeros_small_variants_and_negative_kpis():
+    rng = np.random.default_rng(42)
+    with_zeros = np.concatenate([np.zeros(900), rng.lognormal(3.0, 0.8, 100)])
+    points = ula._log_qq_points(make_df({"A": with_zeros, "B": rng.lognormal(3.0, 0.8, 5)}), KPI)
+    assert set(points) == {"A"}
+    assert len(points["A"][1]) == 100  # zeros left out
+
+    assert ula._log_qq_points(make_df({"A": [-5.0, 1.0, 2.0] * 10, "B": [3.0, 4.0] * 10}), KPI) == {}
+
+
+def test_log_qq_points_thin_large_variants_but_keep_the_extremes():
+    rng = np.random.default_rng(43)
+    values = rng.lognormal(3.0, 0.8, 50_000)
+    theoretical, sample = ula._log_qq_points(make_df({"A": values}), KPI)["A"]
+    assert len(sample) == ula.LOG_QQ_MAX_POINTS
+    logs = np.log(values)
+    assert sample[-1] == pytest.approx((logs.max() - logs.mean()) / logs.std(ddof=1))
+    assert sample[0] == pytest.approx((logs.min() - logs.mean()) / logs.std(ddof=1))
+
+
+def test_render_log_qq_draws_and_explains(st_log):
+    rng = np.random.default_rng(44)
+    ula._render_log_qq(ula._log_qq_points(make_df({"A": rng.lognormal(3, 0.8, 200)}), KPI))
+    assert any(c.method == "pyplot" for c in st_log)
+    assert "can use the lognormal test of means" in st_log.texts("caption")
