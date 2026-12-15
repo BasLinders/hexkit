@@ -15,6 +15,7 @@ from foe.core.models import (
     ContinuousMetricConfig,
 )
 from utility.automation_engine import central_percentile_label, winsorize_continuous_data
+from utility.continuous_notes import LOGNORMAL_TEST, heavy_tail_note
 from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
 from utility.csv_upload import read_uploaded_csv
 from utility.numeric_parsing import parse_numeric_column
@@ -33,7 +34,7 @@ def render_documentation():
         This tool automates the selection and execution of statistical tests to compare different experimental variants. It uses two primary logic paths:
 
         ### 1. The Heuristic Framework
-        This is a decision-engine that evaluates the underlying distribution of your data to pick the most mathematically sound test. It is particularly useful when evaluating metrics with negative values (i.e. profit).
+        This is a decision-engine that evaluates the underlying distribution of your data to pick the most mathematically sound test. It is the default for every KPI, including revenue, and the only route for metrics with negative values (i.e. profit) or discrete counts.
         * **Count-Data Gate:** Before anything else, checks whether the KPI is a discrete, non-negative count (e.g. items or tickets per buyer). If so, routes straight to **Welch's test on the counts** instead of the continuous-data tree below, since count metrics violate the continuous assumptions those tests are built on regardless of what a normality test reports.
         * **Normality Check:** Uses D'Agostino's K² omnibus test (skewness + kurtosis) to see if residuals follow a normal distribution.
         * **Homogeneity Check:** Uses Levene’s test to verify if groups have equal variances.
@@ -45,7 +46,7 @@ def render_documentation():
             * *Distribution test (non-normal data):* Mann-Whitney U (2 variants) or Kruskal-Wallis (3+) is reported next to the test of means. These rank tests ask whether values in one variant *tend to be larger*, not whether its average is higher, so they never name a winner. Below 20 rows (too few to test normality), the rank test is the main test. **Exception:** per visitor, when at least half of the rows are zero, the rank test mostly compares how many zeros each variant has, so it is not reported; the result is split into conversion and spend per buyer instead (see *Two-part breakdown* below).
 
         ### 2. The Gamma Model
-        Specifically designed for continuous, strictly positive, and right-skewed data (like **Revenue**). Discrete count metrics (e.g. items or tickets per buyer) are handled by the Heuristic path's count-data gate instead — see below.
+        For continuous, strictly positive, right-skewed data with a Gamma shape. For revenue, the Heuristic route is the default (see *Choosing an Approach* under *How to use the app*). Discrete count metrics (e.g. items or tickets per buyer) are handled by the Heuristic path's count-data gate instead — see below.
         * The main result is a **Welch test of equal means** on the log-means of a Gamma GLM (log link, a dispersion per variant). Per visitor, the mean is conversion × spend (two-part hurdle).
         * The probability density function used is: $$f(x; k, \theta) = \frac{x^{k-1} e^{-x/\theta}}{\theta^k \Gamma(k)}$$
         * A secondary **distribution test** (a Likelihood Ratio Test that gives every variant its own Gamma shape and scale) says whether the revenue distributions differ in shape or spread. It can be significant at identical averages, so it never names a winner.
@@ -115,8 +116,17 @@ def render_documentation():
         compare all pairs and don't use it.
 
         ### Choosing an Approach
-        * Use **Heuristic (Auto-detect)** for metrics that can contain negative values (i.e. profit), or discrete count metrics (i.e. items/tickets per buyer) — the count-data gate inside this path routes those automatically to Welch's test on the counts. For skewed revenue it uses the lognormal test of means when the data look lognormal.
-        * Use **Gamma GLM** for monetary values or any metric where the data cannot be negative and has a long right-hand tail.
+        **Start with Heuristic (Auto-detect).** It is the default for every KPI, revenue included:
+        * **Revenue and other skewed, positive values:** when each variant's positive values look lognormal (typical for order values), it uses the **lognormal test of means**. At a nominal 5%, that test keeps false positives at or below about 7% even with small variants of different sizes, where the Gamma route reaches up to 31%.
+        * **Metrics that can be negative** (e.g. profit) and **discrete counts** (e.g. items or tickets per buyer): only the Heuristic route handles these; counts get Welch's test on the counts.
+        * **Normal-looking data:** standard ANOVA or Welch's ANOVA.
+
+        **Use Gamma GLM only when** all of these hold:
+        * the values are strictly positive (per transaction) or zero/positive (per visitor), and continuous;
+        * the tail is light to moderate — the *Gamma goodness of fit* row shows no poor fit (p ≥ 0.05) — **or** the variants are large and of similar size. The Gamma route's excess error shrinks as variants grow: per visitor, with a 4 : 1 split, FOE measured 12.7% false positives at 2,000 / 500 visitors, 7.3% at 40,000 / 10,000 and 5.9% at 160,000 / 40,000 (nominal 5%);
+        * you want what only this route reports: the **distribution test** (does the shape or spread of spend differ?) and a goodness-of-fit check per variant.
+
+        **How to decide in practice:** run Heuristic first. If it reports *Lognormal test of means*, keep that result. If it falls back to *Welch's ANOVA* on non-normal revenue, the data have a tail that is neither lognormal nor normal; a Gamma run is then a useful second opinion, and with small or unequal variants treat any significant result from either route as provisional (see *Heavy Tails* under *How to read the results*). Don't pick the route afterwards by which one gives the significant p-value.
         """)
 
     # --- Expander 4: How to read the results ---
@@ -267,11 +277,10 @@ GROUP_COL = 'experience_variant_label'
 
 APPROACHES = {
     "Heuristic (Auto-detect)": ContinuousApproach.HEURISTIC,
-    "Gamma GLM (Best for Revenue)": ContinuousApproach.GAMMA_GLM,
+    "Gamma GLM": ContinuousApproach.GAMMA_GLM,
 }
 
 NB_TEST = "Welch test on counts"  # FOE's count route (Negative Binomial fit for α only)
-LOGNORMAL_TEST = "Lognormal test of means"
 
 # Why FOE picked each test, keyed by ContinuousMetricResult.test_name.
 TEST_REASONS = {
@@ -507,6 +516,50 @@ def _render_two_part(result):
     )
 
 
+def _render_mean_comparisons(result):
+    """Each variant against the control from the lognormal test (FOE MeanComparison).
+
+    Only the lognormal route with a control fills result.mean_comparisons.
+    Intervals are at 1 − alpha (not Bonferroni-adjusted, unlike the post-hoc
+    table's), from the same draws as the test.
+    """
+    rows = result.mean_comparisons or []
+    if not rows:
+        return
+    level = rows[0].confidence_level
+    table = pd.DataFrame([
+        {
+            "Variant": r.variant,
+            "Mean (variant)": round(r.mean_variant, 4),
+            "Mean (control)": round(r.mean_control, 4),
+            "Difference": round(r.mean_diff, 4),
+            "Difference CI": f"{r.ci_low:.4f} to {r.ci_high:.4f}",
+            "Ratio": round(r.ratio, 4),
+            "Ratio CI": f"{r.ratio_ci_low:.4f} to {r.ratio_ci_high:.4f}",
+        }
+        for r in rows
+    ])
+    st.write(f"**Means against the control '{rows[0].control}' (lognormal test, "
+             f"{level:.0%} intervals)**")
+    st.dataframe(table, hide_index=True)
+    st.caption(
+        "Means estimated under the lognormal model, so they can differ slightly from "
+        "the sample means below. A ratio of 1.05 means the variant's mean is 5% higher. "
+        "These intervals are not adjusted for multiple comparisons; the post-hoc "
+        "table's are."
+    )
+
+
+def _business_case_range_note(rows):
+    """Which interval each business-case row's confidence range comes from."""
+    methods = {r.get("interval_method") for r in rows}
+    if "lognormal" in methods:
+        return ("Confidence range: the lognormal test's own interval for the difference "
+                "of the means per visitor (two-sided), so it agrees with the test.")
+    return ("Confidence range: normal approximation from the standard errors of the "
+            "means (delta method).")
+
+
 def perform_stat_tests_and_conclusions(
     df, kpi, approach, unit="per_transaction", control_label=None,
     count_max_unique=50, count_max_unique_ratio=0.05,
@@ -620,6 +673,7 @@ def perform_stat_tests_and_conclusions(
 
     _render_distribution_test(result, labels)
     _render_two_part(result)
+    _render_mean_comparisons(result)
 
     for warning in result.warnings:
         st.warning(warning)
@@ -676,7 +730,10 @@ def perform_stat_tests_and_conclusions(
                 "The difference between a variant and the control is then projected "
                 "over 183 days using the site's average daily visitor volume, with a "
                 "95% confidence range from the standard errors of the underlying means "
-                "(and order rates, for per-transaction)."
+                "(and order rates, for per-transaction). When the lognormal test of "
+                "means was used per visitor, the difference and its range come from "
+                "that test instead (means estimated under the lognormal model), so the "
+                "range agrees with the test."
             )
 
         st.caption(f"_Control (baseline) variant: **{control}**._")
@@ -711,7 +768,13 @@ def perform_stat_tests_and_conclusions(
                     alternative=AlternativeHypothesis.TWO_SIDED,
                     projection_period=183,
                     significance_by_variant=_significance_vs_control(result, control, labels),
+                    # Lognormal route: project from the test's own interval. FOE
+                    # accepts it per visitor only (per transaction the order
+                    # rates have to enter the interval too).
+                    mean_comparisons=(result.mean_comparisons
+                                      if unit == "per_visitor" else None),
                 )
+                st.caption(_business_case_range_note(bc_results))
 
                 for res in bc_results:
                     st.write(f"**{res['variant']}** vs **{control}**")
@@ -736,6 +799,9 @@ def perform_stat_tests_and_conclusions(
 
     if result.is_significant:
         st.success(f"**A statistically significant difference was detected between the groups (p = {result.p_value:.4g}, using {result.test_name}).**")
+        heavy_tail = heavy_tail_note(result, analysis_df, kpi, GROUP_COL)
+        if heavy_tail:
+            (st.info if result.test_name == LOGNORMAL_TEST else st.warning)(heavy_tail)
 
         if num_groups > 2:
             if significant_pairs:
@@ -985,15 +1051,18 @@ def run():
                         min_value=1, value=1000, step=1, key=f"bc_visitors_{group}",
                     )
 
-        # Select analysis approach (Gamma model for revenue, heuristic framework for e.g. profit or item counts
+        # Select analysis approach. Heuristic is the default for every KPI,
+        # revenue included (FOE 3.2.0: its lognormal test keeps the error rate
+        # on skewed revenue far better than the Gamma route).
         analysis_approach = st.selectbox(
             "Select Statistical Approach:",
-            ["Heuristic (Auto-detect)", "Gamma GLM (Best for Revenue)"],
-            help="Heuristic follows a count-data gate (Welch's test on the counts for discrete counts) then a Normality/Variance decision tree, with a lognormal test of means for skewed data that look lognormal. Gamma GLM is optimized for strictly positive, right-skewed continuous data. For per-visitor analysis, Gamma GLM uses a two-part hurdle model so zeros are included."
+            list(APPROACHES),
+            index=0,
+            help="Heuristic (default, also for revenue) follows a count-data gate (Welch's test on the counts for discrete counts) then a Normality/Variance decision tree, with a lognormal test of means for skewed data that look lognormal. Gamma GLM assumes strictly positive, right-skewed continuous data with a Gamma shape; it adds a distribution test and a fit check, but rejects too often on heavy tails with small or unequal variants. See 'How to use the app' → Choosing an Approach."
         )
 
         # Guard: the Gamma family needs non-negative data.
-        if analysis_approach == "Gamma GLM (Best for Revenue)" and n_neg > 0:
+        if analysis_approach == "Gamma GLM" and n_neg > 0:
             st.warning(
                 f"The Gamma model requires non-negative values, but '{kpi}' contains "
                 f"{n_neg:,} negative value(s). Use the Heuristic approach for this metric, "
@@ -1187,7 +1256,7 @@ def run():
             # --- Refit the OLS model after outlier handling ---
             # Only used for the residual charts below; the tests run in FOE.
             model_after = None
-            if analysis_approach != "Gamma GLM (Best for Revenue)":
+            if analysis_approach != "Gamma GLM":
                 try:
                     model_after = smf.ols(f'{kpi} ~ C(experience_variant_label)', data=processed_df).fit()
                 except Exception as e:

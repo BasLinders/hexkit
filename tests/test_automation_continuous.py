@@ -1,9 +1,11 @@
 """
 utility/automation_engine.py and the automation page's continuous results.
 
-run_continuous_analysis runs FOE's Gamma route. Its p_value / is_significant
-are the test of means; the distribution test is passed along for display
-only and never reaches the business case.
+run_continuous_analysis runs FOE's heuristic route with the count-data gate
+off (FOE 3.2.0 recommends it for revenue: the lognormal test of means where
+the data look lognormal). Its p_value / is_significant are the test of means;
+the distribution test is passed along for display only and never reaches the
+business case.
 """
 
 import numpy as np
@@ -13,6 +15,7 @@ import pytest
 import pages.automation as automation
 from conftest import GROUP_COL, per_visitor
 from foe.continuous import ContinuousMetricEngine
+from foe.core.models import AnalysisUnit, ContinuousMetricConfig
 from utility.automation_engine import (
     central_percentile_label,
     collapse_to_per_visitor,
@@ -93,27 +96,92 @@ def test_standard_deviation_winsorizing_unchanged():
 # run_continuous_analysis
 # ---------------------------------------------------------------------------
 
-def test_rpv_equal_means_is_not_significant_but_distribution_is(equal_means_frame, business_case_spy):
+def test_rpv_equal_means_is_not_significant(equal_means_frame, business_case_spy):
+    # Gamma-shaped spend is not lognormal, so the heuristic route uses Welch's
+    # ANOVA. Mostly-zero RPV: no rank test, the two-part breakdown instead.
     out = run(equal_means_frame, mode="rpv")
 
-    assert out["test_name"] == "Two-Part Hurdle (Welch test of means)"
+    assert out["test_name"] == "Welch's ANOVA"
     assert out["is_significant"] is False
     assert out["p_value"] == pytest.approx(1.0)
-    assert out["distribution_is_significant"] is True
-    assert out["distribution_test_name"].startswith("Two-Part Hurdle distribution test")
-    assert out["distribution_p_value"] < 1e-3
-    assert set(out["gof_p_values"]) == {"A", "B"}
+    assert out["distribution_test_name"] is None
+    assert out["two_part"] is not None
+    assert out["gof_p_values"] is None
+    assert out["interval_method"] == "delta"
+    assert out["mean_comparison"] is None
+    assert out["heavy_tail_note"] is None
     assert isinstance(out["warnings"], list)
     # Significance for the business case comes from the test of means only.
     assert business_case_spy[0]["significance_by_variant"] == {"B": False}
     assert "not statistically significant" in out["monetary_conclusion"]
 
 
-def test_rpt_uses_gamma_glm_on_buyers_only(equal_means_frame):
+def test_rpt_uses_the_heuristic_route_on_buyers_only(equal_means_frame):
     out = run(equal_means_frame, mode="rpt")
-    assert out["test_name"] == "Gamma GLM (Welch test of means)"
+    assert out["test_name"] == "Welch's ANOVA"
     assert {row["count"] for row in out["summary_stats"]} == {400}
     assert out["is_significant"] is False
+    # Different shapes at equal means: the rank test sees it, never a winner.
+    assert out["distribution_test_name"] == "Mann-Whitney U"
+    assert out["distribution_is_significant"] is True
+
+
+def lognormal_per_visitor(rng, n, mu, buy=0.1):
+    x = np.zeros(n)
+    buyers = rng.random(n) < buy
+    x[buyers] = rng.lognormal(mu, 0.8, buyers.sum())
+    return x
+
+
+def test_rpv_lognormal_uses_the_lognormal_test_and_its_interval(business_case_spy):
+    rng = np.random.default_rng(21)
+    df = bq_frame({"A": lognormal_per_visitor(rng, 4000, 3.0),
+                   "B": lognormal_per_visitor(rng, 4000, 3.4)})
+    out = run(df, mode="rpv")
+
+    assert out["test_name"] == "Lognormal test of means"
+    assert out["is_significant"] is True
+    mc = out["mean_comparison"]
+    assert (mc["variant"], mc["control"], mc["method"]) == ("B", "A", "lognormal")
+    assert mc["ratio"] > 1
+    assert [r.variant for r in business_case_spy[0]["mean_comparisons"]] == ["B"]
+    assert out["interval_method"] == "lognormal"
+    scale = 1000 * 183
+    assert out["effect_on_revenue_ci"] == pytest.approx((mc["ci_low"] * scale, mc["ci_high"] * scale))
+
+
+def test_rpt_lognormal_keeps_the_delta_interval(business_case_spy):
+    rng = np.random.default_rng(21)
+    df = bq_frame({"A": lognormal_per_visitor(rng, 4000, 3.0),
+                   "B": lognormal_per_visitor(rng, 4000, 3.4)})
+    out = run(df, mode="rpt")
+
+    assert out["test_name"] == "Lognormal test of means"
+    assert business_case_spy[0]["mean_comparisons"] is None
+    assert out["interval_method"] == "delta"
+
+
+def test_whole_euro_revenue_is_not_routed_to_the_count_test():
+    rng = np.random.default_rng(5)
+    df = bq_frame({"A": np.round(lognormal_per_visitor(rng, 20000, 3.0)),
+                   "B": np.round(lognormal_per_visitor(rng, 20000, 3.0))})
+    # With FOE's default count gate these whole-euro values look like counts.
+    pv = collapse_to_per_visitor(df, KPI).fillna({KPI: 0.0})
+    default = ContinuousMetricEngine.run_comparison_suite(
+        pv[[GROUP_COL, KPI]], ContinuousMetricConfig(kpi=KPI, unit=AnalysisUnit.PER_VISITOR))
+    assert default.test_name == "Welch test on counts"
+
+    assert run(df, mode="rpv")["test_name"] == "Lognormal test of means"
+
+
+def test_small_unequal_significant_result_carries_the_heavy_tail_note():
+    rng = np.random.default_rng(31)
+    df = bq_frame({"A": rng.lognormal(3.0, 0.8, 200), "B": rng.lognormal(3.6, 0.8, 40)})
+    out = run(df, mode="rpt")
+
+    assert out["is_significant"] is True
+    assert "Treat this significant result as provisional" in out["heavy_tail_note"]
+    assert "a variant has only 40 positive values" in out["heavy_tail_note"]
 
 
 def test_rpv_real_mean_shift_is_significant(business_case_spy):
@@ -130,7 +198,8 @@ def test_rpv_result_carries_the_two_part_breakdown(equal_means_frame):
     assert isinstance(tp, dict)
     assert tp["zero_share"] == pytest.approx(0.95)
     assert tp["conversion_rates"] == {"A": pytest.approx(0.05), "B": pytest.approx(0.05)}
-    assert tp["spend_test_statistic_name"] == "F"   # Gamma route
+    assert tp["spend_test_name"] == "Welch's ANOVA (spend per buyer)"   # heuristic route
+    assert tp["spend_test_statistic_name"] == "F"
     assert set(tp["spend_means"]) == {"A", "B"}
     assert tp["spend_p_value"] is not None
 
@@ -168,17 +237,36 @@ def _render(session_state, cont):
 
 
 def test_results_block_shows_means_test_then_distribution_test(st_log, session_state, equal_means_frame):
-    _render(session_state, run(equal_means_frame, mode="rpv"))
+    _render(session_state, run(equal_means_frame, mode="rpt"))
 
     metrics = {c.args[0]: c.args[1] for c in st_log if c.method == "metric"}
-    assert metrics["Test used"] == "Two-Part Hurdle (Welch test of means)"
+    assert metrics["Test used"] == "Welch's ANOVA"
     assert metrics["P-value (test of means)"] == "1.0000"
     assert metrics["Significant?"] == "No"
     captions = st_log.texts("caption")
-    assert "Distribution test (secondary): Two-Part Hurdle distribution test" in captions
+    assert "Distribution test (secondary): Mann-Whitney U" in captions
     assert "This never names a winner" in captions
-    assert "Gamma goodness of fit (Kolmogorov-Smirnov)" in captions
+    assert "Gamma goodness of fit" not in captions
     assert "no winner" in st_log.texts("warning")
+
+
+def test_results_block_shows_the_lognormal_comparison_and_interval_source(st_log, session_state):
+    rng = np.random.default_rng(21)
+    df = bq_frame({"A": lognormal_per_visitor(rng, 4000, 3.0),
+                   "B": lognormal_per_visitor(rng, 4000, 3.4)})
+    _render(session_state, run(df, mode="rpv"))
+
+    assert "Lognormal test of means: B vs A, mean €" in st_log.texts("caption")
+    effect = next(c for c in st_log if c.method == "metric" and c.args[0].startswith("Effect on revenue"))
+    assert "from the lognormal test's interval" in effect.kwargs["help"]
+
+
+def test_results_block_shows_the_heavy_tail_note(st_log, session_state):
+    rng = np.random.default_rng(31)
+    df = bq_frame({"A": rng.lognormal(3.0, 0.8, 200), "B": rng.lognormal(3.6, 0.8, 40)})
+    _render(session_state, run(df, mode="rpt"))
+
+    assert "Treat this significant result as provisional" in st_log.texts("warning")
 
 
 def test_results_block_shows_the_two_part_breakdown(st_log, session_state, equal_means_frame):
@@ -209,7 +297,8 @@ def test_results_block_shows_foe_warnings(st_log, session_state, equal_means_fra
 def test_results_block_tolerates_results_saved_before_the_update(st_log, session_state, equal_means_frame):
     cont = run(equal_means_frame, mode="rpv")
     for key in ("distribution_test_name", "distribution_p_value",
-                "distribution_is_significant", "gof_p_values", "two_part", "warnings"):
+                "distribution_is_significant", "gof_p_values", "two_part", "warnings",
+                "interval_method", "mean_comparison", "heavy_tail_note"):
         cont.pop(key)
     _render(session_state, cont)
     assert "Distribution test" not in st_log.texts()

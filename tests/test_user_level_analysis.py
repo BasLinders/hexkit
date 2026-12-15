@@ -22,7 +22,7 @@ from foe.core.models import (
 )
 
 KPI = "purchase_revenue"
-GAMMA = "Gamma GLM (Best for Revenue)"
+GAMMA = "Gamma GLM"
 HEURISTIC = "Heuristic (Auto-detect)"
 OLD_WORDING = ("Likelihood Ratio Test)", "non-parametric", "Non-parametric", "winning group")
 
@@ -313,6 +313,92 @@ def test_heuristic_normal_three_groups_tukey_table_keeps_ci(st_log):
     table = posthoc_table(st_log)
     assert {"Mean diff (X − Y)", "CI low", "CI high"} <= set(table.columns)
     assert "Post-Hoc Test (Tukey HSD)" in st_log.texts()
+
+
+# ---------------------------------------------------------------------------
+# Approach choice, mean comparisons, business case, heavy tails
+# ---------------------------------------------------------------------------
+
+def test_heuristic_is_the_first_approach_and_gamma_has_no_revenue_claim():
+    assert list(ula.APPROACHES) == [HEURISTIC, GAMMA]
+    assert GAMMA == "Gamma GLM"
+
+
+def lognormal_per_visitor(rng, n, mu, buy=0.1):
+    x = np.zeros(n)
+    buyers = rng.random(n) < buy
+    x[buyers] = rng.lognormal(mu, 0.8, buyers.sum())
+    return x
+
+
+def test_lognormal_two_variants_show_mean_comparison_table(st_log):
+    rng = np.random.default_rng(23)
+    df = make_df({"A": rng.lognormal(3.0, 0.8, 1000), "B": rng.lognormal(3.3, 0.8, 1000)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Lognormal test of means" in text
+    assert "Means against the control 'A' (lognormal test, 95% intervals)" in text
+    tables = [d for d in st_log.dataframes() if "Ratio CI" in d.columns]
+    assert len(tables) == 1
+    assert list(tables[0]["Variant"]) == ["B"]
+    assert tables[0]["Ratio"].iloc[0] > 1
+    # Large, equal variants: no heavy-tail note.
+    assert "Treat this significant result as provisional" not in text
+
+
+def test_lognormal_per_visitor_business_case_uses_the_tests_interval(st_log, business_case_spy):
+    rng = np.random.default_rng(21)
+    df = make_df({"A": lognormal_per_visitor(rng, 4000, 3.0),
+                  "B": lognormal_per_visitor(rng, 4000, 3.4)})
+    render(df, HEURISTIC, unit="per_visitor", include_business_case=True, test_duration_days=14)
+
+    assert "**Test Chosen:** Lognormal test of means" in st_log.texts()
+    passed = business_case_spy[0]["mean_comparisons"]
+    assert [r.variant for r in passed] == ["B"]
+    assert "the lognormal test's own interval" in st_log.texts("caption")
+
+
+def test_per_transaction_business_case_keeps_the_delta_interval(st_log, business_case_spy):
+    rng = np.random.default_rng(23)
+    df = make_df({"A": rng.lognormal(3.0, 0.8, 1000), "B": rng.lognormal(3.3, 0.8, 1000)})
+    render(df, HEURISTIC, include_business_case=True, test_duration_days=14,
+           visitor_counts={"A": 20_000, "B": 20_000})
+
+    assert business_case_spy[0]["mean_comparisons"] is None
+    assert "normal approximation from the standard errors" in st_log.texts("caption")
+
+
+def test_small_unequal_lognormal_arms_get_a_provisional_note(st_log):
+    rng = np.random.default_rng(31)
+    df = make_df({"A": rng.lognormal(3.0, 0.8, 200), "B": rng.lognormal(3.6, 0.8, 40)})
+    render(df, HEURISTIC)
+
+    infos = st_log.texts("info")
+    assert "**Test Chosen:** Lognormal test of means" in infos
+    assert "Treat this significant result as provisional" in infos
+    assert "a variant has only 40 positive values" in infos
+    assert "the variants differ in size (5.0 : 1)" in infos
+    assert "up to 7.1%" in infos
+
+
+def test_small_unequal_gamma_arms_get_a_provisional_warning(st_log):
+    rng = np.random.default_rng(22)
+    df = make_df({"A": rng.lognormal(3.0, 0.8, 200), "B": rng.lognormal(3.5, 0.8, 40)})
+    render(df, GAMMA)
+
+    warnings = st_log.texts("warning")
+    assert "Treat this significant result as provisional" in warnings
+    assert "up to 31%" in warnings
+
+
+def test_normal_data_get_no_heavy_tail_note(st_log):
+    rng = np.random.default_rng(0)
+    df = make_df({"A": rng.normal(100, 15, 30), "B": rng.normal(130, 15, 80)})
+    render(df, HEURISTIC)
+
+    assert "A statistically significant difference was detected" in st_log.texts()
+    assert "Treat this significant result as provisional" not in st_log.texts()
 
 
 # ---------------------------------------------------------------------------
