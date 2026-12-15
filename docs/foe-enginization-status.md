@@ -304,7 +304,9 @@ Enginized: the LLR boundaries and trajectory run in
 The most fully enginized surface in Hexkit. Uses:
 - `foe.frequentist.operations.FrequentistEngine`
 - `foe.bayesian.operations.BayesianEngine`
-- `foe.continuous.operations.ContinuousMetricEngine`
+- `foe.continuous.operations.ContinuousMetricEngine` (revenue: the heuristic
+  route with the count-data gate off, so the lognormal test of means where
+  the data look lognormal; was the Gamma route until FOE 3.2.0)
 - `foe.pretest.operations.PretestEngine`
 - `foe.pretest.forecasting.TrafficForecastingEngine` (seasonal traffic forecasting)
 

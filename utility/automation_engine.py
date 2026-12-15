@@ -26,6 +26,8 @@ from foe.bayesian import BayesianEngine
 from foe.continuous import ContinuousMetricEngine
 from foe.pretest import PretestEngine
 
+from utility.continuous_notes import heavy_tail_note
+
 # The Send step discovers each destination base/table's real field names live
 # via Airtable's metadata API (see utility/airtable_client.list_tables) and
 # lets the user assign them — no hardcoded-per-base mapping to maintain here.
@@ -413,14 +415,20 @@ def run_continuous_analysis(
 ) -> dict:
     """
     Runs the FOE ContinuousMetricEngine on row-level revenue data via the
-    Gamma route (rather than the generic heuristic decision tree), since
-    revenue is non-negative and right-skewed. The main result (p_value /
-    is_significant) is FOE's Welch test of equal means on the log-means of a
-    Gamma GLM, with a dispersion per variant (per visitor: conversion x
-    spend). The returned distribution_* fields are the
-    secondary likelihood-ratio test on shape and scale: it only says the
-    distributions differ and is never used for significance or the business
-    case. Also computes a revenue-impact projection.
+    heuristic route, which FOE (3.2.0, docs/risk-flags.md) recommends for
+    revenue: when every variant's positive values look lognormal it uses the
+    lognormal test of means, which keeps its error rate on skewed revenue far
+    better than the Gamma route (up to 7.1% against up to 31% at a nominal 5%
+    with small, unequal variants); otherwise D'Agostino / Levene pick ANOVA or
+    Welch's ANOVA. The count-data gate is switched off: revenue is never a
+    count KPI, even when it is booked in whole euros. The main result
+    (p_value / is_significant) is that test of means. The returned
+    distribution_* fields (a rank test, not reported on mostly-zero RPV data,
+    where the two-part breakdown takes its place) only say the distributions
+    differ and are never used for significance or the business case. Also
+    computes a revenue-impact projection: per visitor on the lognormal route
+    from the test's own interval (interval_method "lognormal"), otherwise
+    from the delta method ("delta").
 
     automation.py's continuous fetch always uses the "all_users" (LEFT JOIN)
     query mode, so every exposed visitor gets at least one row, non-buyers as
@@ -448,9 +456,10 @@ def run_continuous_analysis(
     rate (n orders / total visitors); a repeat purchaser's extra rows must not
     inflate it.
 
-    Always two-sided, with no tail parameter: FOE's Welch test of means is an
-    F test (variants - 1 numerator df), so "significant" has no single
-    direction; the direction comes from the group means. The business-case CI
+    Always two-sided, with no tail parameter: FOE's tests of means here are
+    two-sided (the F tests, and the lognormal test's equal-tailed p-value),
+    so "significant" has no single direction; the direction comes from the
+    group means. The business-case CI
     is two-sided too, so it agrees with the test.
     """
     alternative = AlternativeHypothesis.TWO_SIDED
@@ -488,10 +497,15 @@ def run_continuous_analysis(
     config = ContinuousMetricConfig(
         kpi=kpi,
         group_col="experience_variant_label",
-        approach=ContinuousApproach.GAMMA_GLM,
+        approach=ContinuousApproach.HEURISTIC,
         unit=unit,
         control_label=control_label,
         alpha=alpha,
+        # Revenue is never a count KPI: switch the count-data gate off, or
+        # whole-euro revenue with few distinct values per row would be routed
+        # to the count test (only a constant integer column still passes).
+        count_max_unique=1,
+        count_max_unique_ratio=1e-12,
     )
     engine = ContinuousMetricEngine()
     result = engine.run_comparison_suite(work, config)
@@ -510,6 +524,9 @@ def run_continuous_analysis(
         # result.distribution_is_significant (a shape/spread difference at
         # equal means is not a revenue effect).
         significance_by_variant={variation_label: result.is_significant},
+        # Lognormal route: project from the test's own interval (per visitor
+        # only; per transaction the order rates also enter the interval).
+        mean_comparisons=result.mean_comparisons if unit == AnalysisUnit.PER_VISITOR else None,
     )
     monetary = next(
         (m for m in monetary_list if m["variant"] == variation_label),
@@ -539,6 +556,15 @@ def run_continuous_analysis(
         "summary_stats": result.summary_stats,
         "effect_on_revenue": monetary["point_estimate"] if monetary else 0.0,
         "effect_on_revenue_ci": (monetary["ci_low"], monetary["ci_high"]) if monetary else (0.0, 0.0),
+        "interval_method": monetary.get("interval_method") if monetary else None,
+        # Lognormal route: the variant's mean against the control's, with
+        # intervals at confidence_level from the test's draws.
+        "mean_comparison": next(
+            (m.model_dump() for m in (result.mean_comparisons or [])
+             if m.variant == variation_label),
+            None,
+        ),
+        "heavy_tail_note": heavy_tail_note(result, work, kpi),
         "projection_days": projection_days,
         "winsorize_info": winsorize_info,
         "decision_risk": decision_risk,

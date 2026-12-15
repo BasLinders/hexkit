@@ -711,7 +711,7 @@ def _render_stage_configure():
                 if use_continuous:
                     st.caption(
                         "Applies to Frequentist and Pre-test. Continuous always tests two-sided: "
-                        "its test compares whole revenue distributions, which have no single direction."
+                        "its test of means has no single direction; the direction comes from the means."
                     )
             if use_frequentist or use_continuous:
                 st.markdown("**False Positive / Negative Risk**")
@@ -1189,6 +1189,16 @@ def _render_stage_results():
         c1.metric("Test used", cont["test_name"])
         c2.metric("P-value (test of means)", f"{cont['p_value']:.4f}")
         c3.metric("Significant?", "Yes" if cont["is_significant"] else "No")
+        mc = cont.get("mean_comparison")
+        if mc:
+            st.caption(
+                f"Lognormal test of means: {mc['variant']} vs {mc['control']}, mean "
+                f"€{mc['mean_variant']:,.2f} vs €{mc['mean_control']:,.2f}, ratio "
+                f"{mc['ratio']:.3f} ({mc['confidence_level']:.0%} CI {mc['ratio_ci_low']:.3f} to "
+                f"{mc['ratio_ci_high']:.3f}). Means estimated under the lognormal model."
+            )
+        if cont.get("heavy_tail_note"):
+            st.warning(cont["heavy_tail_note"])
         if cont.get("distribution_test_name") and cont.get("distribution_p_value") is not None:
             differ = "differ" if cont.get("distribution_is_significant") else "do not differ significantly"
             st.caption(
@@ -1209,10 +1219,14 @@ def _render_stage_results():
         for warning in cont.get("warnings", []):
             st.warning(warning)
         ci_low, ci_high = cont["effect_on_revenue_ci"]
+        ci_source = {
+            "lognormal": " (from the lognormal test's interval)",
+            "delta": " (normal approximation, delta method)",
+        }.get(cont.get("interval_method"), "")
         st.metric(
             f"Effect on revenue ({cont['projection_days']}d)",
             _fmt_money(cont["effect_on_revenue"]),
-            help=f"CI: {_fmt_money(ci_low)} to {_fmt_money(ci_high)}",
+            help=f"CI{ci_source}: {_fmt_money(ci_low)} to {_fmt_money(ci_high)}",
         )
         st.caption(cont["conclusion"])
         if cont.get("monetary_conclusion"):
