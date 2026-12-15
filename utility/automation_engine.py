@@ -415,8 +415,9 @@ def run_continuous_analysis(
     Runs the FOE ContinuousMetricEngine on row-level revenue data via the
     Gamma route (rather than the generic heuristic decision tree), since
     revenue is non-negative and right-skewed. The main result (p_value /
-    is_significant) is FOE's Wald test of equal means in a Gamma GLM (per
-    visitor: conversion x spend). The returned distribution_* fields are the
+    is_significant) is FOE's Welch test of equal means on the log-means of a
+    Gamma GLM, with a dispersion per variant (per visitor: conversion x
+    spend). The returned distribution_* fields are the
     secondary likelihood-ratio test on shape and scale: it only says the
     distributions differ and is never used for significance or the business
     case. Also computes a revenue-impact projection.
@@ -447,8 +448,8 @@ def run_continuous_analysis(
     rate (n orders / total visitors); a repeat purchaser's extra rows must not
     inflate it.
 
-    Always two-sided, with no tail parameter: FOE's Wald test of means is a
-    chi-squared test (variants - 1 df), so "significant" has no single
+    Always two-sided, with no tail parameter: FOE's Welch test of means is an
+    F test (variants - 1 numerator df), so "significant" has no single
     direction; the direction comes from the group means. The business-case CI
     is two-sided too, so it agrees with the test.
     """

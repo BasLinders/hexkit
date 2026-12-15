@@ -96,7 +96,7 @@ def test_standard_deviation_winsorizing_unchanged():
 def test_rpv_equal_means_is_not_significant_but_distribution_is(equal_means_frame, business_case_spy):
     out = run(equal_means_frame, mode="rpv")
 
-    assert out["test_name"] == "Two-Part Hurdle (Wald test of means)"
+    assert out["test_name"] == "Two-Part Hurdle (Welch test of means)"
     assert out["is_significant"] is False
     assert out["p_value"] == pytest.approx(1.0)
     assert out["distribution_is_significant"] is True
@@ -111,7 +111,7 @@ def test_rpv_equal_means_is_not_significant_but_distribution_is(equal_means_fram
 
 def test_rpt_uses_gamma_glm_on_buyers_only(equal_means_frame):
     out = run(equal_means_frame, mode="rpt")
-    assert out["test_name"] == "Gamma GLM (Wald test of means)"
+    assert out["test_name"] == "Gamma GLM (Welch test of means)"
     assert {row["count"] for row in out["summary_stats"]} == {400}
     assert out["is_significant"] is False
 
@@ -130,7 +130,7 @@ def test_rpv_result_carries_the_two_part_breakdown(equal_means_frame):
     assert isinstance(tp, dict)
     assert tp["zero_share"] == pytest.approx(0.95)
     assert tp["conversion_rates"] == {"A": pytest.approx(0.05), "B": pytest.approx(0.05)}
-    assert tp["spend_test_statistic_name"] == "Wald"   # Gamma route
+    assert tp["spend_test_statistic_name"] == "F"   # Gamma route
     assert set(tp["spend_means"]) == {"A", "B"}
     assert tp["spend_p_value"] is not None
 
@@ -171,7 +171,7 @@ def test_results_block_shows_means_test_then_distribution_test(st_log, session_s
     _render(session_state, run(equal_means_frame, mode="rpv"))
 
     metrics = {c.args[0]: c.args[1] for c in st_log if c.method == "metric"}
-    assert metrics["Test used"] == "Two-Part Hurdle (Wald test of means)"
+    assert metrics["Test used"] == "Two-Part Hurdle (Welch test of means)"
     assert metrics["P-value (test of means)"] == "1.0000"
     assert metrics["Significant?"] == "No"
     captions = st_log.texts("caption")
@@ -188,7 +188,7 @@ def test_results_block_shows_the_two_part_breakdown(st_log, session_state, equal
     assert "Two-part breakdown (95% of visitors have no revenue)" in captions
     assert "Conversion (A: 5.00%, B: 5.00%)" in captions
     assert "Spend per buyer (A: €120.00, B: €120.00)" in captions
-    assert "Wald = " in captions
+    assert "F = " in captions
 
 
 def test_results_block_two_part_spend_not_computable(st_log, session_state, equal_means_frame):
