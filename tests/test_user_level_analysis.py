@@ -582,3 +582,19 @@ def test_render_log_qq_draws_and_explains(st_log):
     ula._render_log_qq(ula._log_qq_points(make_df({"A": rng.lognormal(3, 0.8, 200)}), KPI))
     assert any(c.method == "pyplot" for c in st_log)
     assert "can use the lognormal test of means" in st_log.texts("caption")
+
+
+# ---------------------------------------------------------------------------
+# Visitor counts for the per-transaction business case
+# ---------------------------------------------------------------------------
+
+def test_visitors_are_counted_per_variant_including_zero_rows():
+    df = make_df({"B": [0, 0, 12.5], "A": [0, 20.0, 0, 0, 7.0]})
+    df["experience_variant_label"] = df["experience_variant_label"].astype("category")
+    assert ula.count_visitors_per_variant(df, KPI) == {"A": 5, "B": 3}
+
+
+@pytest.mark.parametrize("b_values", [[12.5, 8.0], [0, 12.5]])
+def test_visitors_are_not_counted_when_a_variant_has_orders_only(b_values):
+    df = make_df({"A": [20.0, 7.0], "B": b_values})
+    assert ula.count_visitors_per_variant(df, KPI) is None
