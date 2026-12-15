@@ -72,8 +72,9 @@ def test_gamma_equal_means_different_shapes_shows_no_winner(st_log, business_cas
            visitor_counts={"A": 100_000, "B": 100_000})
 
     text = st_log.texts()
-    assert "**Test Chosen:** Gamma GLM (Wald test of means)" in text
-    assert "Wald statistic (χ²)" in text
+    assert "**Test Chosen:** Gamma GLM (Welch test of means)" in text
+    assert "dispersion per variant" in text
+    assert "F-statistic" in text
     assert "Distribution test (secondary): Gamma distribution test" in text
     assert "means do not differ significantly" in text
     assert "no winner can be named" in text
@@ -91,7 +92,7 @@ def test_gamma_per_visitor_equal_means_shows_no_winner(st_log, business_case_spy
     render(df, GAMMA, unit="per_visitor", include_business_case=True, test_duration_days=14)
 
     text = st_log.texts()
-    assert "**Test Chosen:** Two-Part Hurdle (Wald test of means)" in text
+    assert "**Test Chosen:** Two-Part Hurdle (Welch test of means)" in text
     assert "Distribution test (secondary): Two-Part Hurdle distribution test" in text
     assert "no winner can be named" in text
     assert business_case_spy[0]["significance_by_variant"] == {"B": False}
@@ -111,7 +112,7 @@ def test_gamma_mean_shift_names_the_higher_mean(st_log, business_case_spy):
 
 
 def test_gamma_three_variants_posthoc_table_has_mean_diff_without_ci(st_log, business_case_spy):
-    """The Wald z post-hoc fills mean_diff but no CI; the table must not crash."""
+    """The Welch t post-hoc fills mean_diff but no CI; the table must not crash."""
     rng = np.random.default_rng(11)
     df = make_df({"A": rng.gamma(2.0, 50.0, 400),
                   "B": rng.gamma(2.0, 50.0, 400),
@@ -120,10 +121,10 @@ def test_gamma_three_variants_posthoc_table_has_mean_diff_without_ci(st_log, bus
            visitor_counts={"A": 5000, "B": 5000, "C": 5000})
 
     text = st_log.texts()
-    assert "Gamma GLM Wald test of means vs control (Bonferroni)" in text
-    assert "pairwise Wald z-test of means" in text
+    assert "Gamma GLM Welch test of means vs control (Bonferroni)" in text
+    assert "pairwise Welch t-test of means (positive t" in text
     table = posthoc_table(st_log)
-    assert "Statistic (z)" in table.columns
+    assert "Statistic (t)" in table.columns
     assert "Mean diff (X − Y)" in table.columns
     assert "CI low" not in table.columns
     assert table["Mean diff (X − Y)"].notna().all()
@@ -223,18 +224,75 @@ def test_heuristic_small_sample_keeps_rank_test_as_main_test(st_log):
 
 
 def test_heuristic_welch_not_computable_falls_back_to_rank_test(st_log):
+    # Since FOE 3.2.0 Welch's test handles one constant variant; it is not
+    # computable (and the rank test takes over) only with 2+ constant variants.
+    rng = np.random.default_rng(3)
+    df = make_df({"A": [25.0] * 40, "B": [40.0] * 40, "C": rng.exponential(30.0, 300)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Kruskal-Wallis" in text
+    assert "Fallback rank test (3+ groups)" in text
+    assert "Welch's ANOVA could not be computed" in st_log.texts("warning")
+    assert "has the higher mean" not in text
+    assert "Post-Hoc Test (Dunn (Bonferroni))" in text
+
+
+def test_heuristic_one_constant_variant_still_uses_welch(st_log):
+    """A broken variant stuck at one value: Welch's test uses its limit (FOE 3.2.0)."""
     rng = np.random.default_rng(3)
     df = make_df({"A": [25.0] * 40, "B": rng.exponential(30.0, 300)})
     render(df, HEURISTIC)
 
     text = st_log.texts()
-    assert "**Test Chosen:** Mann-Whitney U" in text
-    assert "Welch's ANOVA could not be computed" in st_log.texts("warning")
-    assert "No statistically significant difference" in text
+    assert "**Test Chosen:** Welch's ANOVA" in text
+    assert "Welch's ANOVA could not be computed" not in st_log.texts("warning")
+    assert "Fallback rank test" not in text
+
+
+def test_heuristic_lognormal_data_use_the_lognormal_test(st_log):
+    rng = np.random.default_rng(4)
+    df = make_df({"A": rng.lognormal(3.0, 0.8, 300), "B": rng.lognormal(3.0, 0.8, 300),
+                  "C": rng.lognormal(3.6, 0.8, 300), "D": rng.lognormal(3.0, 0.8, 300)})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Lognormal test of means" in text
+    assert "each variant's positive values look lognormal" in text
+    assert "D² (squared Mahalanobis distance of the lognormal test)" in text
+    assert "Post-Hoc Test (Lognormal test of means vs control (Bonferroni))" in text
+    assert "pairwise lognormal test of means (log of the ratio of means" in text
+    assert "Games-Howell" not in text.replace("Tukey and Games-Howell", "")
+    assert "Significant pairwise differences" in text
+
+    table = posthoc_table(st_log)
+    assert "Statistic (log_ratio)" in table.columns
+    assert {"p-value", "p-adj (Bonferroni)", "Mean diff (X − Y)", "CI low", "CI high"} <= set(table.columns)
+    assert list(table["Comparison"]) == ["B vs A", "C vs A", "D vs A"]
+    assert table.set_index("Comparison").loc["C vs A", "Significant"] == "✅"
+    assert table[["Mean diff (X − Y)", "CI low", "CI high"]].notna().all().all()
+
+
+def test_heuristic_count_metric_shows_the_count_block(st_log):
+    rng = np.random.default_rng(5)
+    df = make_df({"A": rng.negative_binomial(2, 0.4, 400) + 1,
+                  "B": rng.negative_binomial(2, 0.4, 400) + 1,
+                  "C": rng.negative_binomial(2, 0.25, 400) + 1})
+    render(df, HEURISTIC)
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Welch test on counts" in text
+    assert "**Detected: discrete count metric.**" in text
+    assert "a Negative Binomial fit only supplies the dispersion α" in text
+    assert "Estimated dispersion (α)" in text
+    assert "D'Agostino" not in text.split("### 2. Main Comparison Test")[0]
+    assert "Post-Hoc Test (Welch t-test on counts vs control (Bonferroni))" in text
+    assert "pairwise Welch t-test of means (positive t" in text
+    assert "Statistic (t)" in posthoc_table(st_log).columns
 
 
 def test_significant_rank_fallback_names_no_higher_mean(st_log):
-    # Non-integer values, so the count-data gate doesn't route to Negative Binomial.
+    # Non-integer values, so the count-data gate doesn't route to the count test.
     df = make_df({"A": [1.5, 2.25, 3.1, 4.7, 5.3, 6.9, 7.2, 8.45],
                   "B": [50.5, 51.25, 52.1, 53.7, 54.3, 55.9, 56.2, 57.45]})
     render(df, HEURISTIC)
@@ -261,7 +319,7 @@ def test_heuristic_normal_three_groups_tukey_table_keeps_ci(st_log):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _pair(a, b, sig, mean_diff=None, ci=(None, None), stat="z"):
+def _pair(a, b, sig, mean_diff=None, ci=(None, None), stat="t"):
     return PairwiseComparisonResult(
         comparison=f"{a} vs {b}", group_a=a, group_b=b, statistic=1.0,
         statistic_name=stat, p_value=0.01, p_adj=0.02, adjustment="bonferroni",
@@ -273,6 +331,15 @@ def test_posthoc_table_mean_diff_without_ci():
     table = ula._posthoc_table([_pair("B", "A", True, mean_diff=3.5), _pair("C", "A", False, mean_diff=-1.0)])
     assert list(table["Mean diff (X − Y)"]) == [3.5, -1.0]
     assert "CI low" not in table.columns
+
+
+@pytest.mark.parametrize("stat, expected", [
+    ("t", "pairwise Welch t-test of means (positive t: the variant's mean is higher"),
+    ("log_ratio", "pairwise lognormal test of means (log of the ratio of means"),
+    ("LR", "pairwise Likelihood Ratio Test"),
+])
+def test_posthoc_method_by_statistic_name(stat, expected):
+    assert ula._posthoc_method(stat).startswith("a " + expected)
 
 
 def test_posthoc_table_without_mean_diff_has_no_diff_columns():

@@ -34,18 +34,19 @@ def render_documentation():
 
         ### 1. The Heuristic Framework
         This is a decision-engine that evaluates the underlying distribution of your data to pick the most mathematically sound test. It is particularly useful when evaluating metrics with negative values (i.e. profit).
-        * **Count-Data Gate:** Before anything else, checks whether the KPI is a discrete, non-negative count (e.g. items or tickets per buyer). If so, routes straight to **Negative Binomial regression** instead of the continuous-data tree below, since count metrics violate the continuous assumptions those tests are built on regardless of what a normality test reports.
+        * **Count-Data Gate:** Before anything else, checks whether the KPI is a discrete, non-negative count (e.g. items or tickets per buyer). If so, routes straight to **Welch's test on the counts** instead of the continuous-data tree below, since count metrics violate the continuous assumptions those tests are built on regardless of what a normality test reports.
         * **Normality Check:** Uses D'Agostino's K² omnibus test (skewness + kurtosis) to see if residuals follow a normal distribution.
         * **Homogeneity Check:** Uses Levene’s test to verify if groups have equal variances.
         * **The Branches:**
-            * *Negative Binomial Regression:* Used when the KPI is a discrete count metric (handles overdispersion natively via its dispersion parameter α).
+            * *Welch test on counts:* Used when the KPI is a discrete count metric. Welch's ANOVA compares the mean counts, each variant with its own variance; a Negative Binomial fit reports the dispersion α (overdispersion) but does not drive the test.
             * *Standard ANOVA:* Used when data is normal and variances are equal.
-            * *Welch's ANOVA:* Used when variances are unequal, and also when data is **not normal**. Welch's ANOVA compares **means**; it only needs the group *averages* to be roughly normal, which holds at realistic sample sizes even for skewed revenue.
-            * *Distribution test (non-normal data):* Mann-Whitney U (2 variants) or Kruskal-Wallis (3+) is reported next to Welch's ANOVA. These rank tests ask whether values in one variant *tend to be larger*, not whether its average is higher, so they never name a winner. Below 20 rows (too few to test normality), the rank test is the main test. **Exception:** per visitor, when at least half of the rows are zero, the rank test mostly compares how many zeros each variant has, so it is not reported; the result is split into conversion and spend per buyer instead (see *Two-part breakdown* below).
+            * *Welch's ANOVA:* Used when variances are unequal, and also when data is **not normal** (and not lognormal, see below). Welch's ANOVA compares **means**; it needs the group *averages* to be roughly normal. On heavy-tailed data with small or unequal variants that holds only approximately, and the test can reject too often (see *Heavy tails* below).
+            * *Lognormal test of means:* Used when data is not normal but each variant's positive values look **lognormal** (D'Agostino's test on their logs, at least 8 positive values per variant). The means are compared with a generalized-variable test for lognormal means (per visitor including the share of visitors who buy), which keeps its error rate on skewed revenue far better than Welch's ANOVA. Post-hocs compare each variant with the control.
+            * *Distribution test (non-normal data):* Mann-Whitney U (2 variants) or Kruskal-Wallis (3+) is reported next to the test of means. These rank tests ask whether values in one variant *tend to be larger*, not whether its average is higher, so they never name a winner. Below 20 rows (too few to test normality), the rank test is the main test. **Exception:** per visitor, when at least half of the rows are zero, the rank test mostly compares how many zeros each variant has, so it is not reported; the result is split into conversion and spend per buyer instead (see *Two-part breakdown* below).
 
         ### 2. The Gamma Model
         Specifically designed for continuous, strictly positive, and right-skewed data (like **Revenue**). Discrete count metrics (e.g. items or tickets per buyer) are handled by the Heuristic path's count-data gate instead — see below.
-        * The main result is a **Wald test of equal means** in a Gamma GLM (log link, one shared dispersion). Per visitor, the mean is conversion × spend (two-part hurdle).
+        * The main result is a **Welch test of equal means** on the log-means of a Gamma GLM (log link, a dispersion per variant). Per visitor, the mean is conversion × spend (two-part hurdle).
         * The probability density function used is: $$f(x; k, \theta) = \frac{x^{k-1} e^{-x/\theta}}{\theta^k \Gamma(k)}$$
         * A secondary **distribution test** (a Likelihood Ratio Test that gives every variant its own Gamma shape and scale) says whether the revenue distributions differ in shape or spread. It can be significant at identical averages, so it never names a winner.
         """)
@@ -74,7 +75,7 @@ def render_documentation():
         * Gamma path: a **two-part (hurdle) model** — a Bernoulli component for the
           probability of converting, multiplied by a Gamma component for the value of
           those who do. The test of means compares conversion × spend per variant (the
-          two parts combined by the delta method); the distribution test adds the
+          two parts combined by the delta method, Welch's test on the log-means); the distribution test adds the
           log-likelihoods of both parts. This is how the Gamma approach is made to
           *accept zeros* instead of dropping them.
 
@@ -109,12 +110,12 @@ def render_documentation():
 
         ### Control Variant
         The control you select is the baseline for the business case and for the post-hoc
-        comparisons of the Gamma and Negative Binomial tests (each variant against the control).
+        comparisons of the Gamma, count and lognormal tests (each variant against the control).
         The Tukey and Games-Howell post-hocs (and Dunn, when a rank test is the main test)
         compare all pairs and don't use it.
 
         ### Choosing an Approach
-        * Use **Heuristic (Auto-detect)** for metrics that can contain negative values (i.e. profit), or discrete count metrics (i.e. items/tickets per buyer) — the count-data gate inside this path routes those automatically to Negative Binomial regression.
+        * Use **Heuristic (Auto-detect)** for metrics that can contain negative values (i.e. profit), or discrete count metrics (i.e. items/tickets per buyer) — the count-data gate inside this path routes those automatically to Welch's test on the counts. For skewed revenue it uses the lognormal test of means when the data look lognormal.
         * Use **Gamma GLM** for monetary values or any metric where the data cannot be negative and has a long right-hand tail.
         """)
 
@@ -132,7 +133,7 @@ def render_documentation():
         ### 2b. Two-Part Breakdown (mostly-zero per-visitor data)
         Per visitor, when at least half of the rows are zero (most visitors do not buy), the mean per visitor is split into its two parts, each with its own test:
         * **Conversion:** Pearson's χ² test of equal conversion rates (share of visitors with a value above zero).
-        * **Spend per buyer:** a test of means on the buyers only: Welch's ANOVA (F) on the Heuristic route, the Gamma GLM Wald test on the Gamma route.
+        * **Spend per buyer:** a test of means on the buyers only: Welch's ANOVA (F) on the Heuristic route, the Gamma GLM Welch test of means (F) on the Gamma route.
 
         The main result is still the test of means per visitor. The breakdown shows *where* a difference comes from; neither part names a winner on its own.
 
@@ -140,27 +141,31 @@ def render_documentation():
         While the p-value tells you *if* there is a difference, the effect size tells you *how much it matters*.
         * For Standard ANOVA, we report **Eta-Squared** (between-group share of the total variance); for Welch's ANOVA, **Partial Eta-Squared** (the same quantity in a one-way design).
         * For the rank-based distribution test: **Eta-squared_H** (Kruskal-Wallis, clamped at 0) or the **Rank-Biserial Correlation** (Mann-Whitney U; positive means the second variant, in alphabetical order, tends to be higher).
-        * For Negative Binomial regression, we report the dispersion parameter **α** and defer to the relative lift in means for practical magnitude. The Gamma test has no effect size; use the business case or the relative lift.
+        * For count metrics, we report the Negative Binomial dispersion parameter **α** and defer to the relative lift in means for practical magnitude. The Gamma test has no effect size; use the business case or the relative lift.
 
         ### 4. Post-Hoc Analysis
         If you have more than two groups and the main test is significant, look at the **Post-Hoc** table.
         * After ANOVA (**Tukey HSD**) or Welch's ANOVA (**Games-Howell**), every pair is compared. **"X vs Y"** reads as X minus Y, with the mean difference and its confidence interval. (When a rank test is the main test, **Dunn**, Bonferroni, is used.)
-        * After the Gamma test, each variant is compared against the control you selected with a pairwise **Wald z-test of means** (Bonferroni); a positive z means the variant's mean is higher. After the Negative Binomial test, pairwise Likelihood Ratio Tests against the control (Bonferroni).
+        * After the Gamma test and the Welch test on counts, each variant is compared against the control you selected with a pairwise **Welch t-test of means** (Bonferroni); a positive t means the variant's mean is higher.
+        * After the lognormal test of means, each variant is compared against the control with a pairwise **lognormal test of means** (Bonferroni). The statistic is the log of the ratio of the means (positive: the variant's mean is higher); the interval is for the difference of the means, at the Bonferroni level.
         * The corrections prevent "p-hacking" or false positives that occur when running multiple simultaneous tests.
         * If a model can't be fitted (e.g. too few positive values in a variant), the test is treated as not significant (p = 1) and a warning explains why.
 
         ### 5. Gamma GLM Specifics
-        * **Wald test of means:** the main p-value. It compares the variant means in a Gamma GLM with a log link and one shared dispersion (estimated from the data, as in R's `glm(family = Gamma(link = "log"))`). For **per-visitor** analysis the mean is conversion rate × spend per buyer.
+        * **Welch test of means:** the main p-value (F). It compares the variant means on the log scale of a Gamma GLM with a log link, giving each variant its own (Pearson) dispersion, so a variant with a wider spread does not borrow the others' precision. For **per-visitor** analysis the mean is conversion rate × spend per buyer.
         * **Distribution test (Likelihood Ratio Test):** gives every variant its own Gamma shape and scale (and conversion rate, per visitor). It is significant when the shape or spread differs, even at equal averages.
         * **Goodness of fit:** a Kolmogorov-Smirnov p-value per variant (20+ positive values) of its values against its own fitted Gamma. A low value (< 0.05) means the Gamma curve fits poorly; the distribution test is sensitive to that, the test of means is not.
 
-        ### 5. Negative Binomial Specifics
+        ### 6. Count Metric Specifics
         Used automatically for discrete count KPIs (e.g. items or tickets per buyer) inside the Heuristic path:
 
-        * **Why not a regular z-test/ANOVA:** Count metrics are typically overdispersed (variance > mean) and, when conditioned on buyers, can have a mean above 1 — the binomial `p(1-p)` variance formula and continuous-data assumptions don't apply.
-        * **Dispersion parameter (α):** Estimated directly from the data. Higher α indicates more overdispersion relative to a Poisson model.
-        * **Likelihood Ratio Test (LRT):** Compares a Null model (one mean for all variants) against an Alternative model (separate means per variant).
-        * **Post-Hoc:** Pairwise Negative Binomial LRTs against a chosen control, Bonferroni-corrected.
+        * **Why not a binomial z-test or the normality tree:** Count metrics are typically overdispersed (variance > mean) and, when conditioned on buyers, can have a mean above 1 — the binomial `p(1-p)` variance formula and continuous-data assumptions don't apply.
+        * **Welch test on counts:** Welch's ANOVA on the counts compares the mean count per variant, each variant with its own variance, so variants with different dispersions don't distort the test.
+        * **Dispersion parameter (α):** From a Negative Binomial fit, reported for context only. Higher α indicates more overdispersion relative to a Poisson model.
+        * **Post-Hoc:** Pairwise Welch t-tests on the counts against a chosen control, Bonferroni-corrected.
+
+        ### 7. Heavy Tails (revenue)
+        A test of means on heavy-tailed values needs each variant's mean to be nearly normal. When most of a mean comes from rare large orders that the sample mostly doesn't contain, **no test that uses the sample alone keeps its error rate**, and nothing in the data shows it. The error is largest when the variants are small (tens of buyers) and differ in size or shape, especially when the smaller variant has the heavier tail. The lognormal test covers data that look lognormal; other heavy-tailed data still reject too often. Plan variants of similar size, prefer the Heuristic route for revenue, and treat a significant revenue result with few buyers per variant as provisional. FOE lists the measured rates in its [risk-flags page](https://github.com/BasLinders/first-order-engine/blob/v3.2.0/docs/risk-flags.md#what-no-flag-can-catch-heavy-tails-in-tests-of-means).
         """)
     st.write("---")
 
@@ -265,7 +270,8 @@ APPROACHES = {
     "Gamma GLM (Best for Revenue)": ContinuousApproach.GAMMA_GLM,
 }
 
-NB_TEST = "Negative Binomial Regression (LRT)"
+NB_TEST = "Welch test on counts"  # FOE's count route (Negative Binomial fit for α only)
+LOGNORMAL_TEST = "Lognormal test of means"
 
 # Why FOE picked each test, keyed by ContinuousMetricResult.test_name.
 TEST_REASONS = {
@@ -278,38 +284,50 @@ TEST_REASONS = {
     "Kruskal-Wallis": "Fallback rank test (3+ groups): compares typical values, not means.",
     "Mann-Whitney U": "Fallback rank test (2 groups): compares typical values, not means.",
     NB_TEST: (
-        "KPI is a discrete, non-negative count metric — Negative Binomial models the "
-        "mean-variance relationship natively (including overdispersion) rather than "
-        "assuming a continuous or bounded-proportion distribution."
+        "KPI is a discrete, non-negative count metric. The mean counts are compared "
+        "with Welch's test on the counts, each variant with its own variance; a "
+        "Negative Binomial fit only supplies the dispersion α (overdispersion)."
     ),
-    "Gamma GLM (Wald test of means)": (
-        "Gamma GLM selected. The variant means are compared in a Gamma GLM with a "
-        "log link and one shared dispersion (Wald test)."
+    "Gamma GLM (Welch test of means)": (
+        "Gamma GLM selected. The variant means are compared with Welch's test on the "
+        "log-means of a Gamma GLM (log link), with a dispersion per variant."
     ),
-    "Two-Part Hurdle (Wald test of means)": (
+    "Two-Part Hurdle (Welch test of means)": (
         "Gamma GLM selected with per-visitor analysis. The mean per visitor "
         "(conversion rate × spend per buyer, from a Bernoulli × Gamma two-part model) "
-        "is compared across variants with a Wald test."
+        "is compared across variants with Welch's test on the log-means, with a "
+        "dispersion per variant."
+    ),
+    LOGNORMAL_TEST: (
+        "Residuals are not normal, but each variant's positive values look lognormal "
+        "(D'Agostino on their logs), so the means are compared with a lognormal test "
+        "(generalized variable)."
     ),
 }
 
 WELCH_NON_NORMAL_REASON = (
-    "Residuals are not normal. Welch's ANOVA still compares means reliably here, "
-    "because it needs the group averages (not the individual values) to be roughly "
-    "normal. A rank test is reported below as the distribution test."
+    "Residuals are not normal and the lognormal test does not apply. Welch's ANOVA "
+    "compares means and needs the group averages (not the individual values) to be "
+    "roughly normal; on heavy-tailed data with small or unequal variants that holds "
+    "only approximately, so it can reject too often. A rank test is reported below "
+    "as the distribution test."
 )
 
 WELCH_NON_NORMAL_TWO_PART_REASON = (
-    "Residuals are not normal. Welch's ANOVA still compares means reliably here, "
-    "because it needs the group averages (not the individual values) to be roughly "
-    "normal. Most rows are zero, so the result is split below into conversion and "
-    "spend per buyer."
+    "Residuals are not normal and the lognormal test does not apply. Welch's ANOVA "
+    "compares means and needs the group averages (not the individual values) to be "
+    "roughly normal; on heavy-tailed data with small or unequal variants that holds "
+    "only approximately. Most rows are zero, so the result is split below into "
+    "conversion and spend per buyer."
 )
 
 STAT_LABELS = {
     "F": "F-statistic",
     "H": "H-statistic",
     "U": "U-statistic",
+    "D2": "D² (squared Mahalanobis distance of the lognormal test)",
+    # Not produced by FOE 3.2.0 (the Gamma and count routes report F); kept for
+    # older results.
     "LR": "Likelihood Ratio Statistic",
     "Wald": "Wald statistic (χ²)",
 }
@@ -344,12 +362,28 @@ ADJUSTMENT_LABELS = {
 }
 
 
+def _posthoc_method(statistic_name):
+    """How a vs-control post-hoc compares each pair, by its statistic_name."""
+    if statistic_name == "t":
+        return ("a pairwise Welch t-test of means (positive t: the variant's mean is "
+                "higher than the control's)")
+    if statistic_name == "log_ratio":
+        return ("a pairwise lognormal test of means (log of the ratio of means; "
+                "positive: the variant's mean is higher than the control's)")
+    if statistic_name == "z":  # FOE before 3.2.0
+        return ("a pairwise Wald z-test of means (positive z: the variant's mean is "
+                "higher than the control's)")
+    if statistic_name == "LR":  # FOE before 3.2.0
+        return "a pairwise Likelihood Ratio Test"
+    return f"a pairwise test ({statistic_name})"
+
+
 def _posthoc_table(posthoc):
     """One row per PairwiseComparisonResult; 'X vs Y' means X minus Y."""
     adjustment = ADJUSTMENT_LABELS.get(posthoc[0].adjustment, posthoc[0].adjustment)
     stat_name = posthoc[0].statistic_name
-    # The Gamma Wald post-hoc fills mean_diff without a CI, so the two are
-    # checked separately.
+    # The Welch t post-hocs (Gamma and count routes) fill mean_diff without a
+    # CI; the lognormal post-hoc fills both. So the two are checked separately.
     has_diff = any(r.mean_diff is not None for r in posthoc)
     has_ci = any(r.ci_low is not None and r.ci_high is not None for r in posthoc)
     rows = []
@@ -518,19 +552,20 @@ def perform_stat_tests_and_conclusions(
     if is_heuristic:
         st.write("### 1. Assumption Checks")
         if is_count:
-            st.info("**Detected: discrete count metric.** Routing to Negative Binomial "
-                    "regression instead of the continuous-data decision tree.")
+            st.info("**Detected: discrete count metric.** Testing the mean counts with "
+                    "Welch's test on the counts instead of the continuous-data decision "
+                    "tree; a Negative Binomial fit reports the dispersion α.")
             kpi_values = pd.to_numeric(analysis_df[kpi], errors="coerce").dropna()
             ratio = result.variance_mean_ratio
             ratio_text = f" (Variance/Mean ratio = {ratio:.2f})" if ratio is not None else ""
             st.write(f"* Mean = {kpi_values.mean():.4f}, Variance = {kpi_values.var():.4f}{ratio_text}")
             if ratio is not None and ratio <= 1.05:
-                st.caption("_Variance ≈ Mean: a Poisson model would likely also fit, "
-                           "but Negative Binomial is used as the general-purpose default._")
+                st.caption("_Variance ≈ Mean: little overdispersion; a Poisson model "
+                           "would likely also fit._")
             else:
-                st.caption("_Variance > Mean: overdispersion present, consistent with "
-                           "why Negative Binomial (rather than Poisson or a binomial "
-                           "z-test) is the appropriate model here._")
+                st.caption("_Variance > Mean: overdispersion present, which is why a "
+                           "binomial or Poisson z-test would understate the noise here. "
+                           "Welch's test uses each variant's own variance._")
         else:
             st.write("_(Based on Normality of Residuals and Homogeneity of Variance)_")
             st.write("**Normality of Residuals (D'Agostino's K² Test):**")
@@ -574,7 +609,7 @@ def perform_stat_tests_and_conclusions(
         st.write(f"* Estimated dispersion (α): {result.dispersion_alpha:.4f}")
         if result.dispersion_alpha == 0.0:
             st.caption("α = 0: the counts show no overdispersion, so the Negative Binomial "
-                       "model reduces to Poisson. The test is still valid.")
+                       "fit reduces to Poisson. The test of means does not depend on α.")
     if result.effect_size is not None:
         effect_label = _label(EFFECT_LABELS, result.effect_size_name)
         st.write(f"* _Effect Size ({effect_label}): {result.effect_size:.4f}_")
@@ -595,14 +630,12 @@ def perform_stat_tests_and_conclusions(
     if posthoc:
         st.info(f"**Post-Hoc Test ({result.posthoc_test_name}):**")
         if "vs control" in (result.posthoc_test_name or ""):
-            if posthoc[0].statistic_name == "z":
-                how = ("a pairwise Wald z-test of means (positive z: the variant's mean is "
-                       "higher than the control's)")
-            else:
-                how = "a pairwise Likelihood Ratio Test"
             st.markdown(f"_Reason: the global test was significant. Each treatment variant is "
-                        f"compared against the control **'{control}'** with {how}, "
-                        f"Bonferroni-corrected._")
+                        f"compared against the control **'{control}'** with "
+                        f"{_posthoc_method(posthoc[0].statistic_name)}, Bonferroni-corrected._")
+            if posthoc[0].statistic_name == "log_ratio":
+                st.caption("CI low / CI high: interval for the difference of the means, "
+                           "at the Bonferroni level (1 − α / comparisons).")
         else:
             st.markdown("_Reason: the global test was significant. Every pair of variants is "
                         "compared to identify which specific groups differ. **'X vs Y'** "
@@ -917,8 +950,8 @@ def run():
             df['experience_variant_label'].unique(),
             key="control_label",
             help=(
-                "Used as the baseline for the post-hoc comparisons of the Gamma and "
-                "Negative Binomial tests (3+ variants) and for the business case. "
+                "Used as the baseline for the post-hoc comparisons of the Gamma, count "
+                "and lognormal tests (3+ variants) and for the business case. "
                 "The Tukey and Games-Howell post-hocs (and Dunn, in the small-sample "
                 "rank-test fallback) compare all pairs and don't need a control."
             ),
@@ -956,7 +989,7 @@ def run():
         analysis_approach = st.selectbox(
             "Select Statistical Approach:",
             ["Heuristic (Auto-detect)", "Gamma GLM (Best for Revenue)"],
-            help="Heuristic follows a count-data gate (Negative Binomial for discrete counts) then a Normality/Variance decision tree. Gamma GLM is optimized for strictly positive, right-skewed continuous data. For per-visitor analysis, Gamma GLM uses a two-part hurdle model so zeros are included."
+            help="Heuristic follows a count-data gate (Welch's test on the counts for discrete counts) then a Normality/Variance decision tree, with a lognormal test of means for skewed data that look lognormal. Gamma GLM is optimized for strictly positive, right-skewed continuous data. For per-visitor analysis, Gamma GLM uses a two-part hurdle model so zeros are included."
         )
 
         # Guard: the Gamma family needs non-negative data.
@@ -980,7 +1013,7 @@ def run():
                 st.markdown(
                     "The Heuristic path checks whether the KPI looks like a discrete "
                     "count (e.g. items/tickets per buyer) before running normality "
-                    "checks, and routes count metrics to Negative Binomial regression "
+                    "checks, and routes count metrics to Welch's test on the counts "
                     "instead. Adjust these thresholds if your KPI is being "
                     "mis-classified as continuous or as a count."
                 )

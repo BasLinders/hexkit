@@ -187,10 +187,10 @@ def fit_negbin_count(data: np.ndarray) -> NegBinFit:
     """
     Fit a Negative Binomial (NB2) model to a discrete count KPI (e.g. items
     per order) via foe's ContinuousMetricEngine -- the same engine, and the
-    same NB2 MLE, the post-test tool uses to actually test this kind of
-    metric. Reusing it (rather than a separate method-of-moments estimator)
-    keeps the pre-test variance assumption consistent with how the collected
-    data will later be analyzed.
+    same NB2 MLE, the post-test tool uses to report this kind of metric's
+    dispersion (since FOE 3.2.0 its test of means is Welch's test on the
+    counts, which uses each variant's sample variance; the NB2 variance
+    mean + alpha * mean**2 is the planning assumption for that variance).
 
     fit_negbin's default (no exog) is an intercept-only NB2 regression, which
     is exactly a single-group NB2 MLE: mean = exp(intercept), and the NB2

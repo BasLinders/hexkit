@@ -20,7 +20,7 @@ Legend: ✅ enginized · ⚠️ partially enginized · ❌ not enginized ·
 | SRM Check | ✅ Yes | `foe.srm` | — |
 | Experiment Analysis | ✅ Yes | Bayesian path (`foe.bayesian`); frequentist z-test, p-values, significance, difference CI, Šidák, non-inferiority, variance factor φ, FPR/FNDR risk and monetary impact (`foe.frequentist`); SRM check (`foe.srm`) | Per-variant CIs (no FOE equivalent) |
 | Small Sample Analysis | ✅ Yes | `foe.frequentist` (Boschloo, z-test synthesis, Šidák) | — |
-| User Level Analysis | ✅ Yes | `foe.continuous`: test selection and all tests (ANOVA, Welch, Gamma / two-part hurdle Wald test of means, Negative Binomial LRT; Kruskal-Wallis / Mann-Whitney and the Gamma LRT as secondary distribution tests), post-hocs, effect sizes, outlier detection, winsorizing, business case | Outlier *removal* (row filter), log1p transform, charts |
+| User Level Analysis | ✅ Yes | `foe.continuous`: test selection and all tests (ANOVA, Welch, lognormal test of means, Gamma / two-part hurdle Welch test of means, Welch test on counts; Kruskal-Wallis / Mann-Whitney and the Gamma LRT as secondary distribution tests), post-hocs, effect sizes, outlier detection, winsorizing, business case | Outlier *removal* (row filter), log1p transform, charts |
 | Behavioral Analysis | ✅ Yes | `foe.behavioral` | Outlier *removal* (row filter; FOE has no removal step) |
 | Interaction Analysis | ✅ Yes | `foe.interaction` | — |
 | Sequential Analysis | ✅ Yes | `foe.sequential`, `foe.bayesian` (revenue overlay) | — |
@@ -185,16 +185,21 @@ Enginized: uses `foe.frequentist.boschloo.BoschlooEngine` for exact tests and
 Enginized. The page builds a `ContinuousMetricConfig` and calls
 `ContinuousMetricEngine.run_comparison_suite`, which validates the data and
 chooses and runs the test:
-- heuristic path: the count-KPI gate sends count KPIs to a Negative Binomial
-  LRT. Otherwise D'Agostino K² and Levene choose Standard ANOVA or Welch's
-  ANOVA (Welch also for non-normal data), with the matching all-pairs
-  post-hoc (Tukey HSD, Games-Howell) and an effect size. On non-normal data
-  Kruskal-Wallis / Mann-Whitney U is reported as a secondary distribution
-  test; it is the main test (with Dunn) only below 20 rows or when Welch
-  can't be computed (FOE PR #49)
-- Gamma path: Wald test of equal means in a Gamma GLM (per transaction) or
-  of the two-part hurdle mean (per visitor), with Wald z post-hocs against
-  the control (Bonferroni). The old Gamma / hurdle LRT is the secondary
+- heuristic path: the count-KPI gate sends count KPIs to Welch's test on the
+  counts (Welch t post-hocs against the control; a Negative Binomial fit
+  reports α only, FOE 3.2.0). Otherwise D'Agostino K² and Levene choose
+  Standard ANOVA or Welch's ANOVA (Welch also for non-normal data), with the
+  matching all-pairs post-hoc (Tukey HSD, Games-Howell) and an effect size.
+  Non-normal data whose positive values look lognormal get the lognormal
+  test of means instead, with lognormal post-hocs against the control (FOE
+  3.2.0). On non-normal data Kruskal-Wallis / Mann-Whitney U is reported as
+  a secondary distribution test; it is the main test (with Dunn) only below
+  20 rows or when Welch can't be computed, e.g. 2+ constant variants (FOE
+  PR #49)
+- Gamma path: Welch test of equal means on the log-means of a Gamma GLM with
+  a dispersion per variant (per transaction) or of the two-part hurdle mean
+  (per visitor), with Welch t post-hocs against the control (Bonferroni;
+  FOE 3.2.0, was a Wald test with one shared dispersion). The old Gamma / hurdle LRT is the secondary
   distribution test, plus a Kolmogorov-Smirnov goodness of fit per variant
   (FOE PR #48)
 - the distribution test is shown as a secondary line and never names a
