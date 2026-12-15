@@ -100,7 +100,9 @@ def render_documentation():
 
         For **per-visitor** analysis, include one row per visitor, with `0` in the KPI
         column for visitors who didn't buy. For **per-transaction** analysis, one row per
-        order is enough.
+        order is enough. The per-transaction business case also needs the visitors per
+        variant: they are counted from your file when it includes the non-buyers, and
+        asked for when it only has orders.
 
         ### Outlier Handling
         Before running tests, you can choose how to handle extreme values. Zero-value rows
@@ -108,7 +110,7 @@ def render_documentation():
         * **None:** Keep all data points as-is. Outliers (at 5 standard deviations) are still detected and reported.
         * **Capping (Winsorization):** Replaces values outside mean ± $n$ standard deviations, or outside the central $n$% of values ("Keep central 95%" → caps at the 2.5th and 97.5th percentiles), with that bound. The bounds come from the non-zero rows. This reduces noise without losing sample size.
         * **Log Transform:** Tests $\log(1 + x)$ instead of the raw values.
-        * **Removal:** Entirely deletes rows flagged as outliers. Up to 10,000 non-zero rows, a row is flagged by an OLS influence check (studentized residual, leverage or DFFITS beyond the threshold); above that, by each variant's mean ± $n$ standard deviations. With the Percentile method, removal uses a 5 standard deviation threshold. Use this if you suspect outliers are tracking errors.
+        * **Removal:** Entirely deletes rows flagged as outliers. Up to 10,000 non-zero rows, a row is flagged when its studentized residual (its distance from its variant's mean, in standard deviations) is beyond the threshold; above that, by each variant's mean ± $n$ standard deviations. With the Percentile method, removal uses a 5 standard deviation threshold. Use this if you suspect outliers are tracking errors.
 
         ### Control Variant
         The control you select is the baseline for the business case and for the post-hoc
@@ -251,6 +253,22 @@ def preprocess_data(df):
         df[col] = res.values.fillna(0)
 
     return df, errors, notes
+
+def count_visitors_per_variant(df, kpi):
+    """Visitors per variant, counted as rows: {label: count}.
+
+    Needs visitor-level data (one row per visitor, 0 for non-buyers) before
+    zero rows are filtered out. Returns None when any variant has no zero
+    rows: the file then holds orders only, and counting them would give an
+    order rate of 100%.
+    """
+    labels = df['experience_variant_label']
+    counts = labels.groupby(labels, observed=True).size()
+    zeros = (df[kpi] == 0).groupby(labels, observed=True).sum()
+    if counts.empty or (zeros == 0).any():
+        return None
+    return {label: int(n) for label, n in counts.items()}
+
 
 def _fmt_pair(a, b, p=None):
     """Format a post-hoc pair for the conclusion, e.g. 'B vs A (p=0.0012)'."""
@@ -1094,16 +1112,30 @@ def run():
                 "Test duration so far (days):", min_value=1, value=14, step=1,
             )
             if unit == "per_transaction":
-                st.caption(
-                    "Per-transaction analysis only counts orders, so the business case "
-                    "needs each variant's total visitor count to derive its order rate."
-                )
-                visitor_counts_input = {}
-                for group in df['experience_variant_label'].unique():
-                    visitor_counts_input[group] = st.number_input(
-                        f"Total visitors for '{group}':",
-                        min_value=1, value=1000, step=1, key=f"bc_visitors_{group}",
+                visitor_counts_input = count_visitors_per_variant(df, kpi)
+                if visitor_counts_input is not None:
+                    counts_text = ", ".join(
+                        f"'{label}': {n:,}" for label, n in visitor_counts_input.items()
                     )
+                    st.caption(
+                        f"Visitors per variant, counted from your file (one row per "
+                        f"visitor): {counts_text}. The business case uses these to "
+                        "derive each variant's order rate."
+                    )
+                else:
+                    # Orders-only file: the visitors aren't in it, so there is
+                    # nothing to count.
+                    st.caption(
+                        "Your file has no zero-value rows for at least one variant, so "
+                        "visitors can't be counted from it. Enter each variant's total "
+                        "visitor count; the business case needs it to derive the order rate."
+                    )
+                    visitor_counts_input = {}
+                    for group in df['experience_variant_label'].unique():
+                        visitor_counts_input[group] = st.number_input(
+                            f"Total visitors for '{group}':",
+                            min_value=1, value=1000, step=1, key=f"bc_visitors_{group}",
+                        )
 
         # Select analysis approach. Heuristic is the default for every KPI,
         # revenue included (FOE 3.2.0: its lognormal test keeps the error rate
@@ -1202,8 +1234,8 @@ def run():
                     how = (f"With more than 10,000 non-zero rows, values outside each variant's "
                            f"mean ± {detect_k} standard deviations were flagged.")
                 else:
-                    how = (f"An OLS influence check was used: a row is flagged when its studentized "
-                           f"residual, leverage or DFFITS exceeds its {detect_k}-SD threshold.")
+                    how = (f"A row is flagged when its studentized residual (its distance from its "
+                           f"variant's mean, in standard deviations) exceeds {detect_k}.")
                 st.warning(f"{outlier_res.n_outliers:,} outlier(s) detected. {how} Zero-value rows are "
                            "never flagged. You can adjust the outlier handling method in the options above.")
 
@@ -1298,9 +1330,9 @@ def run():
                 if emptied:
                     st.warning(
                         f"Outlier removal removed every row of variant(s) "
-                        f"{', '.join(repr(str(v)) for v in sorted(emptied, key=str))}. This happens "
-                        "when a variant is much smaller than the others (its rows all get high "
-                        "leverage). Consider Winsorizing or a higher threshold instead."
+                        f"{', '.join(repr(str(v)) for v in sorted(emptied, key=str))}. This can "
+                        "happen when a variant has only a few rows and they all lie far from its "
+                        "mean. Consider Winsorizing or a higher threshold instead."
                     )
             else:
                 st.warning("No outlier handling applied.")
