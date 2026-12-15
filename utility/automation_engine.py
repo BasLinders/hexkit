@@ -26,7 +26,7 @@ from foe.bayesian import BayesianEngine
 from foe.continuous import ContinuousMetricEngine
 from foe.pretest import PretestEngine
 
-from utility.continuous_notes import heavy_tail_note
+from utility.continuous_notes import heavy_tail_note, route_note, test_reason
 
 # The Send step discovers each destination base/table's real field names live
 # via Airtable's metadata API (see utility/airtable_client.list_tables) and
@@ -549,6 +549,10 @@ def run_continuous_analysis(
         "mode": mode,
         "kpi": kpi,
         "test_name": result.test_name,
+        # Why the heuristic route picked this test: a plain line, and the
+        # technical reason User Level Analysis also shows.
+        "route_note": route_note(result, work, kpi),
+        "test_reason": test_reason(result),
         "p_value": result.p_value,
         "is_significant": result.is_significant,
         "conclusion": result.conclusion,

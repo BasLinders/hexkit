@@ -1186,9 +1186,11 @@ def _render_stage_results():
         mode_label = "RPV" if cont.get("mode", "rpv") == "rpv" else "RPT"
         st.markdown(f"### Continuous ({mode_label}){_revenue_tag('continuous')}")
         c1, c2, c3 = st.columns(3)
-        c1.metric("Test used", cont["test_name"])
+        c1.metric("Test used", cont["test_name"], help=cont.get("test_reason"))
         c2.metric("P-value (test of means)", f"{cont['p_value']:.4f}")
         c3.metric("Significant?", "Yes" if cont["is_significant"] else "No")
+        if cont.get("route_note"):
+            st.caption(cont["route_note"])
         mc = cont.get("mean_comparison")
         if mc:
             st.caption(

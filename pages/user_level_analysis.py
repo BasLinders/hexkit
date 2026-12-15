@@ -16,7 +16,12 @@ from foe.core.models import (
     ContinuousMetricConfig,
 )
 from utility.automation_engine import central_percentile_label, winsorize_continuous_data
-from utility.continuous_notes import LOGNORMAL_TEST, heavy_tail_note
+from utility.continuous_notes import (
+    LOGNORMAL_TEST,
+    NB_TEST,
+    heavy_tail_note,
+    test_reason,
+)
 from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
 from utility.csv_upload import read_uploaded_csv
 from utility.numeric_parsing import parse_numeric_column
@@ -299,56 +304,6 @@ APPROACHES = {
     "Gamma GLM": ContinuousApproach.GAMMA_GLM,
 }
 
-NB_TEST = "Welch test on counts"  # FOE's count route (Negative Binomial fit for α only)
-
-# Why FOE picked each test, keyed by ContinuousMetricResult.test_name.
-TEST_REASONS = {
-    "Standard ANOVA": "Residuals are normal and variances are homogeneous.",
-    # Welch's ANOVA is chosen for two reasons; see _test_reason().
-    "Welch's ANOVA": "Residuals are normal, but variances are heterogeneous. Welch's is robust to unequal variances.",
-    # Rank tests are the main test only in FOE's fallback (fewer than 20 rows,
-    # or Welch's ANOVA could not be computed); otherwise they are the
-    # distribution test. FOE adds a warning explaining the fallback.
-    "Kruskal-Wallis": "Fallback rank test (3+ groups): compares typical values, not means.",
-    "Mann-Whitney U": "Fallback rank test (2 groups): compares typical values, not means.",
-    NB_TEST: (
-        "KPI is a discrete, non-negative count metric. The mean counts are compared "
-        "with Welch's test on the counts, each variant with its own variance; a "
-        "Negative Binomial fit only supplies the dispersion α (overdispersion)."
-    ),
-    "Gamma GLM (Welch test of means)": (
-        "Gamma GLM selected. The variant means are compared with Welch's test on the "
-        "log-means of a Gamma GLM (log link), with a dispersion per variant."
-    ),
-    "Two-Part Hurdle (Welch test of means)": (
-        "Gamma GLM selected with per-visitor analysis. The mean per visitor "
-        "(conversion rate × spend per buyer, from a Bernoulli × Gamma two-part model) "
-        "is compared across variants with Welch's test on the log-means, with a "
-        "dispersion per variant."
-    ),
-    LOGNORMAL_TEST: (
-        "Residuals are not normal, but each variant's positive values look lognormal "
-        "(D'Agostino on their logs), so the means are compared with a lognormal test "
-        "(generalized variable)."
-    ),
-}
-
-WELCH_NON_NORMAL_REASON = (
-    "Residuals are not normal and the lognormal test does not apply. Welch's ANOVA "
-    "compares means and needs the group averages (not the individual values) to be "
-    "roughly normal; on heavy-tailed data with small or unequal variants that holds "
-    "only approximately, so it can reject too often. A rank test is reported below "
-    "as the distribution test."
-)
-
-WELCH_NON_NORMAL_TWO_PART_REASON = (
-    "Residuals are not normal and the lognormal test does not apply. Welch's ANOVA "
-    "compares means and needs the group averages (not the individual values) to be "
-    "roughly normal; on heavy-tailed data with small or unequal variants that holds "
-    "only approximately. Most rows are zero, so the result is split below into "
-    "conversion and spend per buyer."
-)
-
 STAT_LABELS = {
     "F": "F-statistic",
     "H": "H-statistic",
@@ -366,15 +321,6 @@ def _label(labels: dict[str, str], name: str | None) -> str:
     if name is None:
         return ""
     return labels.get(name, name)
-
-
-def _test_reason(result):
-    """Why FOE picked the main test; Welch's ANOVA depends on is_normal."""
-    if result.test_name == "Welch's ANOVA" and result.is_normal is False:
-        if result.two_part is not None:
-            return WELCH_NON_NORMAL_TWO_PART_REASON
-        return WELCH_NON_NORMAL_REASON
-    return TEST_REASONS.get(result.test_name)
 
 EFFECT_LABELS = {
     "eta_squared": "Eta-Squared",
@@ -667,7 +613,7 @@ def perform_stat_tests_and_conclusions(
     # --- 2. Main Statistical Test ---
     st.write("### 2. Main Comparison Test")
     st.info(f"**Test Chosen:** {result.test_name}")
-    reason = _test_reason(result)
+    reason = test_reason(result)
     if reason:
         st.markdown(f"_Reason: {reason}_")
 
