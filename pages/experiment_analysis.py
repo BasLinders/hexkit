@@ -1270,6 +1270,10 @@ def calculate_frequentist_statistics(
     return results
 
 
+# Shared size of the two side-by-side Frequentist result charts.
+RESULT_CHART_SIZE = (9, 6)
+
+
 def plot_conversion_distributions(results, reduction_factor=1.0):
     if not results:
         st.warning("Cannot generate visualization because calculation results are missing.")
@@ -1282,7 +1286,7 @@ def plot_conversion_distributions(results, reduction_factor=1.0):
     sidak_alpha = results['sidak_alpha']
 
     st.write("")
-    st.write("### Probability Density of Estimated Conversion Rates")
+    st.write("### Conversion Rate Distributions")
 
     # A variant at 0% or 100% conversion has SE = 0: no density to draw, only a
     # point. Plotting it with a clamped tiny SE creates a ~1e8 spike that hides
@@ -1296,7 +1300,7 @@ def plot_conversion_distributions(results, reduction_factor=1.0):
         )
         return
 
-    fig, ax = plt.subplots(figsize=(12, 7))
+    fig, ax = plt.subplots(figsize=RESULT_CHART_SIZE)
 
     all_means = np.array(conversion_rates)
     all_ses = np.array(se_list)
@@ -1404,13 +1408,90 @@ def plot_conversion_distributions(results, reduction_factor=1.0):
         adjustment_note = ""
 
     ax.set_title(f'Comparison of Estimated Conversion Rate Distributions{adjustment_note}')
-    ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1))
+    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False)
     ax.set_ylim(bottom=0)
     ax.grid(True, which='major', linestyle='--', linewidth=0.5, alpha=0.3)
 
-    fig.tight_layout(rect=(0, 0, 0.85, 1))
+    fig.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
+
+
+def plot_uplift_vs_control(results):
+    """
+    Observed difference vs control per challenger, with the difference CI from
+    run_synthesis (same tail, Šidák level and φ as the test itself). The open
+    side of a one-sided interval is drawn as an arrow.
+    """
+    if not results:
+        return
+
+    rates = results['conversion_rates']
+    diffs = [(rate - rates[0]) * 100 for rate in rates[1:]]
+    intervals = [(low * 100, high * 100) for low, high in results['confidence_intervals_diff']]
+
+    st.write("")
+    st.write("### Uplift vs Control")
+
+    finite = [0.0, *diffs, *(b for ci in intervals for b in ci if math.isfinite(b))]
+    # Keep the axis at least 0.1 percentage point wide, as in the density chart.
+    pad = max(max(finite) - min(finite), 0.1) * 0.25
+    x_min, x_max = min(finite) - pad, max(finite) + pad
+
+    fig, ax = plt.subplots(figsize=RESULT_CHART_SIZE)
+    ax.set_xlim(x_min, x_max)
+    ax.axvline(0, color='black', linestyle='--', linewidth=1.2, alpha=0.7)
+
+    styles = {
+        'better': ('#2ca02c', 'Significantly better'),
+        'worse': ('#d62728', 'Significantly worse'),
+        'none': ('#808080', 'Not significant'),
+    }
+    used = []
+    has_open_side = False
+    for row, (diff, (low, high)) in enumerate(zip(diffs, intervals)):
+        if results['is_significant'][row]:
+            outcome = 'better' if diff > 0 else 'worse'
+        else:
+            outcome = 'none'
+        if outcome not in used:
+            used.append(outcome)
+        color = styles[outcome][0]
+
+        for bound, edge in ((low, x_min), (high, x_max)):
+            if math.isfinite(bound):
+                ax.plot([diff, bound], [row, row], color=color, linewidth=3, solid_capstyle='butt')
+                ax.plot(bound, row, marker='|', color=color, markersize=16, markeredgewidth=3)
+            else:
+                has_open_side = True
+                ax.annotate(
+                    '', xy=(edge, row), xytext=(diff, row),
+                    arrowprops=dict(arrowstyle='-|>', color=color, linewidth=3,
+                                    mutation_scale=22, shrinkA=0, shrinkB=0),
+                )
+        ax.plot(diff, row, marker='o', color=color, markersize=11, zorder=3)
+        ax.annotate(f'{diff:+.2f} pp', xy=(diff, row), xytext=(0, 14), textcoords='offset points',
+                    ha='center', va='bottom', fontsize=11,
+                    bbox=dict(boxstyle='round,pad=0.2', fc='white', alpha=0.8, ec='none'))
+
+    alphabet = string.ascii_uppercase
+    ax.set_yticks(range(len(diffs)), [f'{alphabet[i + 1]} vs {alphabet[0]}' for i in range(len(diffs))])
+    ax.set_ylim(len(diffs) - 0.4, -0.9)  # first challenger on top
+    ax.set_xlabel('Difference in conversion rate (percentage points)')
+    level = (1 - results['sidak_alpha']) * 100
+    ax.set_title(f'Observed Difference with {level:.4g}% Confidence Interval')
+    ax.grid(True, axis='x', linestyle='--', linewidth=0.5, alpha=0.3)
+    ax.legend(
+        handles=[mpatches.Patch(color=styles[o][0], label=styles[o][1]) for o in used],
+        loc='upper center', bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False,
+    )
+
+    fig.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
+
+    if has_open_side:
+        st.caption("An arrow means the interval has no limit on that side, because the test is one-sided.")
 
 
 def display_frequentist_summary(
@@ -1877,7 +1958,11 @@ def run():
                         )
 
                     if test_results:
-                        plot_conversion_distributions(test_results, reduction_factor=rf)
+                        density_col, uplift_col = st.columns(2)
+                        with density_col:
+                            plot_conversion_distributions(test_results, reduction_factor=rf)
+                        with uplift_col:
+                            plot_uplift_vs_control(test_results)
                         display_frequentist_summary(
                             test_results,
                             visitor_counts,
