@@ -105,7 +105,11 @@ native implementation was verified on 205 inputs.
 ### ✅ `pages/experiment_analysis.py` — Frequentist & Bayesian analysis
 - **Bayesian path: enginized.** Uses `foe.bayesian.operations.BayesianEngine`
   (`run_probability_analysis`, `simulate_uplift_distributions`,
-  `run_monetary_projection`) and `get_lift_prior`.
+  `run_monetary_projection`) and `get_lift_prior`. Since FOE 3.3.0 every run
+  has a lift prior: without a custom one, FOE's `DEFAULT_LIFT_PRIOR` (N(0, 1)
+  on the log lift, i.e. `get_lift_prior(0, "wide")`), so the width dropdown
+  offers narrow and medium only. The Monte Carlo warning uses
+  `mc_margin(se=prob_being_best_mc_se)`.
 - **Frequentist path: enginized.** These come from FOE:
   - z-test, p-values, significance verdict and difference CI:
     `FrequentistEngine.run_synthesis` (unpooled SE scaled by φ, Šidák alpha
@@ -180,6 +184,8 @@ native implementation was verified on 205 inputs.
 ### ✅ `pages/small_sample_analysis.py` — Small-sample exact tests
 Enginized: uses `foe.frequentist.boschloo.BoschlooEngine` for exact tests and
 `FrequentistEngine.run_synthesis` / `apply_sidak` for the z-test comparison.
+Since FOE 3.3.0 Boschloo's `ci_diff` is an exact unconditional score interval
+(`ci_method` `"exact_unconditional_score"`), not Newcombe's.
 
 ### ✅ `pages/user_level_analysis.py` — Revenue / per-user metrics
 Enginized. The page builds a `ContinuousMetricConfig` and calls

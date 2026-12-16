@@ -30,7 +30,7 @@ from foe.bayesian import (
     prior_prob_positive_lift,
 )
 
-from utility.lift_prior_ui import PRIOR_WIDTHS, prior_range_pct, width_label
+from utility.lift_prior_ui import PRIOR_WIDTHS, default_prior_note, prior_range_pct, width_label
 
 from utility.small_sample import BOSCHLOO_MAX_PER_ARM
 
@@ -112,8 +112,8 @@ def display_dynamic_documentation(analysis_method):
         with st.expander("Bayesian: How it works"):
             st.markdown(r"""
             1.  **Prior & Posterior:** Each variant's conversion rate starts from a flat **Beta-Binomial conjugate prior** ($\alpha=1, \beta=1$) and is updated with the observed visitors and conversions.
-            2.  **Optional lift prior:** If enabled, a normal prior on the log relative lift of every challenger vs control reweights the simulations. It is centred on your expected lift; its width comes from the prior width setting (95% of prior mass within roughly −18% to +22% for *narrow*, −39% to +63% for *medium*, −86% to +610% for *wide*, at an expected lift of 0%). Only a prior centred on 0% is skeptical: a narrow prior around a non-zero expected lift is a confident belief in that direction. If disabled, no lift prior is applied at all.
-            3.  **Monte Carlo Simulation:** 100,000 simulations for the winning probabilities, 20,000 for the uplift distribution and 50,000 for the business case. A warning appears when the lift prior leaves too few effective simulations.
+            2.  **Lift prior:** A normal prior on the log relative lift of every challenger vs control reweights the simulations. By default it is *wide* and centred on 0% (95% of prior mass within roughly −86% to +610%): it favours neither variant and has practically no effect on realistic lifts. A custom prior is centred on your expected lift, with a *narrow* (roughly −18% to +22% at 0%) or *medium* (−39% to +63%) width. Only a prior centred on 0% is skeptical: a narrow prior around a non-zero expected lift is a confident belief in that direction.
+            3.  **Monte Carlo Simulation:** 100,000 simulations for the winning probabilities, 20,000 for the uplift distribution and 50,000 for the business case. A warning appears when the lift prior makes the Monte Carlo error of the probabilities visible.
             4.  **Uplift Distribution:** The relative difference in conversion rate between each challenger and the control, across all simulations.
             5.  **Revenue Modeling:** In each simulation, the revenue difference between challenger and control (each variant's conversion rate times its own AOV) at the average daily visitors per variant, over a **183-day horizon**. Each variant's AOV is treated as an uncertain average that becomes more precise the more conversions it has. Using the same traffic for every variant means an uneven traffic split cannot decide the result.
 
@@ -216,9 +216,11 @@ def get_bayesian_inputs():
     )
 
     use_priors = st.checkbox(
-        "Apply a lift prior?",
-        help="Express a belief about the lift before seeing the data. Centred on 0%, it guards "
-             "against implausibly large lifts on small samples. Recommended for most experiments."
+        "Set a custom lift prior?",
+        help="Express a belief about the lift before seeing the data. "
+             + default_prior_note()
+             + " A narrow or medium prior centred on 0% guards against implausibly large "
+             "lifts on small samples. Recommended for most experiments."
     )
 
     if use_priors:
@@ -251,7 +253,6 @@ def get_bayesian_inputs():
         strength_note = {
             "narrow": "Observed lifts outside this range are pulled back noticeably, especially on small samples.",
             "medium": "Only clearly extreme observed lifts are pulled back.",
-            "wide": "This range is so wide that the prior has practically no effect on realistic lifts.",
         }[prior_width]
         if abs(prior_only - 0.5) < 0.005:
             direction_note = "It is neutral about direction: on its own, it gives a challenger a 50% chance to beat control."
@@ -273,7 +274,9 @@ def get_bayesian_inputs():
                 f"Only use a non-zero expected lift when it is backed by earlier experiments."
             )
     else:
+        # FOE applies its default prior, N(0, 1) on the log lift (wide, 0%).
         lift_prior = None
+        st.caption(default_prior_note())
 
     return (
         st.session_state.visitor_counts,
@@ -509,14 +512,22 @@ def validate_inputs(visitors, conversions, aovs=None) -> bool:
 # page only builds the inputs and renders the outputs.
 
 BAYES_SEED = 42
-# Below this share of effectively-used simulations, the lift prior and the
-# data disagree enough that Monte Carlo error becomes visible in the output.
-LOW_ESS_FRACTION = 0.10
+# Monte Carlo margin (95%, in percentage points) of a probability to be best
+# above which the page warns. With equal weights and 100,000 simulations the
+# margin is at most about 0.3 pp; past 1 pp the lift prior and the data
+# disagree enough that the error shows in the output.
+MC_MARGIN_WARN_PP = 1.0
+# Below this share of effectively-used simulations the weights have collapsed
+# onto a handful of draws. The standard error is then unreliable too: if those
+# few draws agree it reads 0, so the page warns regardless of the margin.
+MIN_ESS_FRACTION = 0.01
 
 
 @dataclass(frozen=True)
 class BayesianOutput:
     probabilities_to_be_best: List[float]  # index 0 = control
+    # Monte Carlo SE of each challenger's prob_being_best (index 0 = variant B).
+    prob_being_best_mc_se: List[float]
     uplift_distributions: List[np.ndarray]  # one per challenger
     effective_sample_size: float
     n_samples: int
@@ -532,8 +543,9 @@ def run_bayesian_analysis(
     lift_prior: Optional[LiftPrior],
 ) -> BayesianOutput:
     """
-    Runs the full Bayesian flow through FOE. lift_prior=None means no lift
-    prior: the plain Beta-Binomial posterior, with no reweighting.
+    Runs the full Bayesian flow through FOE. lift_prior=None means FOE's
+    default prior, DEFAULT_LIFT_PRIOR: N(0, 1) on the log lift, the same as
+    get_lift_prior(0, "wide"). There is no way to run without a lift prior.
     """
     num_variants = len(visitor_counts)
     labels = list(string.ascii_uppercase[:num_variants])
@@ -580,13 +592,15 @@ def run_bayesian_analysis(
             for r in monetary
         ])
 
-    # FOE types both as Optional, but run_probability_analysis always sets them.
+    # FOE types these as Optional, but run_probability_analysis always sets them.
     ess, n_samples = results[0].effective_sample_size, results[0].n_samples
-    if ess is None or n_samples is None:
-        raise ValueError("FOE returned no simulation sample size for the Bayesian analysis.")
+    mc_se = [r.prob_being_best_mc_se for r in results]
+    if ess is None or n_samples is None or any(se is None for se in mc_se):
+        raise ValueError("FOE returned no simulation precision for the Bayesian analysis.")
 
     return BayesianOutput(
         probabilities_to_be_best=probabilities_to_be_best,
+        prob_being_best_mc_se=mc_se,
         uplift_distributions=uplift_distributions,
         effective_sample_size=ess,
         n_samples=n_samples,
@@ -595,18 +609,33 @@ def run_bayesian_analysis(
 
 
 def display_monte_carlo_precision(output: BayesianOutput):
-    """Warns when lift-prior weighting leaves too few effective simulations."""
+    """
+    Warns when the Monte Carlo error of a probability to be best is large
+    enough to matter, using FOE's per-result standard error (prob_being_best_mc_se).
+
+    The margin is that of the challenger with the least precise probability.
+    With two variants the control's probability (1 - p) has the same margin;
+    with more, FOE reports no standard error for the control's.
+    """
     ess, n = output.effective_sample_size, output.n_samples
-    if ess >= LOW_ESS_FRACTION * n:
-        return
-    p = min(max(output.probabilities_to_be_best), 1.0)
-    margin = mc_margin(p, ess) * 100
-    st.warning(
-        f"The lift prior and the data disagree strongly: only about {ess:,.0f} of "
-        f"{n:,} simulations carry meaningful weight. Probabilities near your winner "
-        f"threshold are only accurate to roughly ±{margin:.1f} percentage points. "
-        f"Collect more data, or choose a wider prior."
-    )
+    margins = [mc_margin(se=se) * 100 for se in output.prob_being_best_mc_se]
+    worst = int(np.argmax(margins))
+    margin = margins[worst]
+    if ess < MIN_ESS_FRACTION * n:
+        st.warning(
+            f"The lift prior and the data disagree strongly: only about {ess:,.0f} of "
+            f"{n:,} simulations carry meaningful weight, too few to estimate the "
+            f"probabilities or their precision reliably. Collect more data, or choose a "
+            f"wider prior."
+        )
+    elif margin >= MC_MARGIN_WARN_PP:
+        label = string.ascii_uppercase[worst + 1]
+        st.warning(
+            f"The lift prior and the data disagree: Variant {label}'s chance to be best "
+            f"is only accurate to roughly ±{margin:.1f} percentage points (simulation "
+            f"error). Treat results within that distance of your winner threshold as "
+            f"undecided. Collect more data, or choose a wider prior."
+        )
 
 
 def plot_uplift_histograms(uplift_distributions, observed_uplifts):
@@ -803,10 +832,10 @@ def display_results_per_variant(
                     lower AOV shows a loss.
 
                     **Lift prior**
-                    If a lift prior is applied, importance weights are computed for each simulation based on how
-                    plausible its simulated lifts (every challenger vs control) are under your prior beliefs. These
-                    weights adjust all monetary figures without discarding any simulations. Without a lift prior,
-                    every simulation counts equally.
+                    Importance weights are computed for each simulation based on how plausible its simulated lifts
+                    (every challenger vs control) are under the lift prior: the default wide prior, or your custom
+                    one. These weights adjust all monetary figures without discarding any simulations. Under the
+                    default prior the weights are nearly equal.
 
                     **Uplift and risk**
                     The daily revenue difference is split into its positive and negative parts across all simulations:

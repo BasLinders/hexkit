@@ -7,7 +7,7 @@ import uuid
 from pydantic import ValidationError
 from st_supabase_connection import SupabaseConnection
 from foe.bayesian import BayesianEngine, get_lift_prior
-from utility.lift_prior_ui import PRIOR_WIDTHS, normalize_width, width_label
+from utility.lift_prior_ui import PRIOR_WIDTHS, default_prior_note, normalize_width, width_label
 from foe.core.models import BusinessCaseInput, ExperimentInput
 from foe.sequential import SequentialEngine, TestType as FoeSequentialTestType
 
@@ -82,8 +82,8 @@ def _compute_revenue_impact(
     unrelated widgets). Takes hashable primitives only -- the lift prior is
     rebuilt from its (expected_lift_pct, skepticism) inputs inside the cache
     boundary rather than passed in as an object, so caching doesn't depend on
-    how the foe package's dataclass happens to hash. skepticism=None means no
-    lift prior (plain Beta-Binomial posterior).
+    how the foe package's dataclass happens to hash. skepticism=None means FOE's
+    default lift prior, N(0, 1) on the log lift (get_lift_prior(0, "wide")).
     """
     lift_prior = (
         None if skepticism is None
@@ -419,11 +419,13 @@ def analysis_section(df, params):
         )
 
         use_lift_prior = st.checkbox(
-            "Apply a lift prior?",
+            "Set a custom lift prior?",
             value=st.session_state.get("seq_use_lift_prior", False),
             key="seq_use_lift_prior",
-            help="Express a belief about the lift before seeing the data. Centred on 0%, it "
-                 "guards against implausibly large lifts on small samples.",
+            help="Express a belief about the lift before seeing the data. "
+                 + default_prior_note()
+                 + " A narrow or medium prior centred on 0% guards against implausibly "
+                 "large lifts on small samples.",
         )
         if use_lift_prior:
             lp_col1, lp_col2 = st.columns(2)
@@ -448,7 +450,7 @@ def analysis_section(df, params):
             )
         else:
             expected_lift_pct = 0.0
-            skepticism = None  # no lift prior
+            skepticism = None  # FOE's default prior (wide, centred on 0%)
 
     revenue_enabled = aov_value > 0 and test_type == TEST_TYPE_MULTI_SAMPLE
     if aov_value > 0 and test_type == TEST_TYPE_ONE_SAMPLE:

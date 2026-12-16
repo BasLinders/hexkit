@@ -17,7 +17,7 @@ GAMMA_TESTS = ("Gamma GLM (Welch test of means)", "Two-Part Hurdle (Welch test o
 # or variants of unequal size. Hexkit's thresholds for "few" and "unequal":
 HEAVY_TAIL_MIN_POSITIVE = 100   # fewer positive values in any variant
 HEAVY_TAIL_SIZE_RATIO = 2.0     # largest / smallest variant row count
-RISK_FLAGS_URL = ("https://github.com/BasLinders/first-order-engine/blob/v3.2.0/"
+RISK_FLAGS_URL = ("https://github.com/BasLinders/first-order-engine/blob/v3.3.0/"
                   "docs/risk-flags.md#what-no-flag-can-catch-heavy-tails-in-tests-of-means")
 
 
