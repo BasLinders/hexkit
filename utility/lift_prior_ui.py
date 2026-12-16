@@ -6,13 +6,13 @@ The plausible-lift ranges in the labels are computed from FOE's own
 get_lift_prior, so they stay in sync with the engine if its widths change.
 """
 
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
-from foe.bayesian import LiftPrior, get_lift_prior
+from foe.bayesian import LiftPrior, LiftPriorWidth, get_lift_prior
 
-PRIOR_WIDTHS = ["narrow", "medium", "wide"]
+PRIOR_WIDTHS: List[LiftPriorWidth] = ["narrow", "medium", "wide"]
 
 # Names used before FOE renamed the widths; FOE still accepts them, but a
 # value stored in session state must map onto the current dropdown options.
