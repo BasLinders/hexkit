@@ -112,8 +112,9 @@ native implementation was verified on 205 inputs.
   `mc_margin(se=prob_being_best_mc_se)`.
 - **Frequentist path: enginized.** These come from FOE:
   - z-test, p-values, significance verdict and difference CI:
-    `FrequentistEngine.run_synthesis` (unpooled SE scaled by φ, Šidák alpha
-    at 3+ variants, CI that follows the selected tail)
+    `FrequentistEngine.run_synthesis` (Laud's skewness-corrected score test,
+    variance scaled by φ, Šidák alpha at 3+ variants, CI that inverts the
+    same statistic in the selected tail)
   - Šidák alpha for display and FPR/FNDR: `foe.frequentist.operations.apply_sidak`
     (the same function `run_synthesis` uses)
   - variance factor φ from historical daily data:

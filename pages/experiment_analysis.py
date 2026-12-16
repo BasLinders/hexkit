@@ -1224,13 +1224,15 @@ def calculate_frequentist_statistics(
     lowest_interval = min(lower_boundaries)
     highest_interval = max(upper_boundaries)
 
-    # Control-vs-challenger z-test, p-values, significance and difference CI
-    # all come from FOE's run_synthesis: unpooled SE scaled by the variance
-    # factor φ, Šidák-corrected alpha at 3+ variants, and a difference CI that
-    # follows the selected tail (one-sided tests leave the other side at
-    # +/-inf). Significance is p < alpha. When both arms sit at 0% or 100%
-    # (unpooled SE = 0), FOE falls back to the pooled SE for the p-value and
-    # Newcombe's interval for the CI, and sets a warning.
+    # Control-vs-challenger test, p-values, significance and difference CI all
+    # come from FOE's run_synthesis: Laud's skewness-corrected score test on
+    # the difference of rates (variance under the null from the pooled rate,
+    # scaled by the variance factor φ), Šidák-corrected alpha at 3+ variants,
+    # and a difference CI that inverts the same statistic in the selected tail
+    # (one-sided tests leave the other side at +/-inf), so it excludes 0
+    # exactly when the result is significant. When both arms sit at 0% or 100%
+    # the score is 0 and p = 1 (opposite arms, 0% vs 100%, are significant);
+    # the CI stays defined and FOE sets a warning.
     synthesis = FrequentistEngine().run_synthesis(
         ExperimentInput(
             visitors=[int(v) for v in visitor_counts],
