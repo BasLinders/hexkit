@@ -377,7 +377,7 @@ def get_frequentist_inputs():
         "Prior belief that the variant has a real effect",
         list(prior_labels),
         index=list(prior_labels).index(foe_risk.DEFAULT_SENSITIVITY_MODE),
-        format_func=prior_labels.get,
+        format_func=lambda mode: prior_labels[mode],
         key="f_sensitivity_mode",
         help="How often tests like this one have a real effect. Skeptical (10%) is the safe default; "
              "use your historical win rate if you know it."
@@ -580,11 +580,16 @@ def run_bayesian_analysis(
             for r in monetary
         ])
 
+    # FOE types both as Optional, but run_probability_analysis always sets them.
+    ess, n_samples = results[0].effective_sample_size, results[0].n_samples
+    if ess is None or n_samples is None:
+        raise ValueError("FOE returned no simulation sample size for the Bayesian analysis.")
+
     return BayesianOutput(
         probabilities_to_be_best=probabilities_to_be_best,
         uplift_distributions=uplift_distributions,
-        effective_sample_size=results[0].effective_sample_size,
-        n_samples=results[0].n_samples,
+        effective_sample_size=ess,
+        n_samples=n_samples,
         business_case=business_case,
     )
 
@@ -897,11 +902,8 @@ def validate_timeseries_data(
     """
     n_periods = len(df)
 
-    # A valid mapping requires three distinct, explicitly chosen columns.
-    chosen = [visitors_col, conversions_col, date_col]
-    if any(c is None for c in chosen):
-        return False, "Please select the date, visitors and conversions columns.", n_periods
-    if len(set(chosen)) < 3:
+    # A valid mapping requires three distinct columns.
+    if len({visitors_col, conversions_col, date_col}) < 3:
         return False, "Date, visitors and conversions must be three different columns.", n_periods
 
     if n_periods < 14:
@@ -1016,6 +1018,10 @@ def render_variance_reduction_ui() -> float:
             placeholder="Select conversions column…", key="ts_conversions"
         )
 
+    if date_col is None or visitors_col is None or conversions_col is None:
+        st.warning("Please select the date, visitors and conversions columns.")
+        return reduction_factor
+
     is_valid, message, n_periods = validate_timeseries_data(
         df_hist, visitors_col, conversions_col, date_col
     )
@@ -1046,7 +1052,7 @@ def render_variance_reduction_ui() -> float:
             "noisy": ("**Noisy / Overdispersed**", "orange", "Typical real-world noise detected. SE safely inflated to protect your false positive rate."),
             "high_noise": ("**High Noise / Highly Overdispersed**", "red", "Strong environmental noise detected. SE inflated substantially. Ensure no tracking errors are present."),
         }
-        label, color, advice = regime_labels[regime]
+        label, _, advice = regime_labels[regime]
 
         st.markdown(f"""
         | Metric | Value |
@@ -1111,7 +1117,7 @@ def calculate_time_savings(reduction_factor, days_running) -> float:
     return round(days_saved, 1)
 
 
-def display_ci_chart(results, current_variant_idx, alphabet) -> alt.LayerChart:
+def display_ci_chart(results, current_variant_idx, alphabet) -> alt.LayerChart | alt.FacetChart:
     indices = [0, current_variant_idx]
     names = [f"({alphabet[0]}) Control", f"({alphabet[current_variant_idx]}) Challenger"]
 
@@ -1771,8 +1777,12 @@ def run():
                     )
 
                     display_monte_carlo_precision(output)
-                    plot_winner_probabilities_chart(output.probabilities_to_be_best)
-                    plot_uplift_histograms(output.uplift_distributions, observed_uplifts)
+
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        plot_winner_probabilities_chart(output.probabilities_to_be_best)
+                    with col2:
+                        plot_uplift_histograms(output.uplift_distributions, observed_uplifts)
                     display_results_per_variant(
                         output.probabilities_to_be_best, observed_uplifts,
                         probability_winner, aovs, runtime_days, df=output.business_case

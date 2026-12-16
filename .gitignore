@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 tmp_issue_data/
 .DS_Store
+.venv-streamlit/
