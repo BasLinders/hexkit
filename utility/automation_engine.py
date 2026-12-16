@@ -101,7 +101,7 @@ MONETARY_METHOD_NOTES: dict[str, dict[str, list[str]]] = {
         "pros": [
             "Full posterior distribution, not just a point estimate + CI -- captures asymmetric uncertainty naturally instead of assuming a symmetric normal spread.",
             "Separates expected upside from expected downside risk explicitly, giving a decision-theoretic 'is this bet worth it' read even before conventional significance is reached.",
-            "FOE's engine supports a lift prior to guard against small-sample overestimation of implausibly large effects (not applied in this automation flow, which uses the plain Beta-Binomial posterior).",
+            "A lift prior ties the variants together and guards against small-sample overestimation of implausibly large effects. This automation flow uses FOE's default: a wide prior centred on 0% (N(0, 1) on the log lift), which favours neither variant and barely moves realistic lifts.",
         ],
         "cons": [
             "Monte Carlo based -- more expensive to compute, and the exact figure carries sampling noise across runs (controlled by the sample-size setting, but never fully eliminated).",
@@ -250,6 +250,11 @@ def run_bayesian_analysis(
 ) -> dict:
     """
     Runs the FOE BayesianEngine (Beta-Binomial Monte Carlo) on a control/variation pair.
+
+    No lift prior is passed, so FOE applies DEFAULT_LIFT_PRIOR, N(0, 1) on the
+    log lift (get_lift_prior(0, "wide")). Since FOE 3.3.0 that is applied as
+    importance weights rather than meaning "no prior", so the figures differ
+    slightly from FOE 3.2.0's plain Beta-Binomial posterior.
 
     aov_cv is the same "AOV variability (CV)" the UI collects for Frequentist,
     passed through to BayesianEngine.run_monetary_projection instead of letting

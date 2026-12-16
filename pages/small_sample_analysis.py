@@ -30,12 +30,13 @@ from utility.small_sample import BOSCHLOO_MAX_PER_ARM
 
 st.set_page_config(page_title="Small Sample Analysis", page_icon="🔎", layout="wide")
 
-# Runtime model for one Boschloo comparison, fitted on scipy 1.15 with the
-# engine's default 32 sampling points: ~0.14s at 100x100, 0.7s at 300x300,
-# 3s at 500x500, ~20s at 1000x1000. Only drives the progress bar.
-_EST_BASE_S = 0.1
-_EST_COEF = 8e-8
-_EST_EXP = 1.4
+# Runtime model for one Boschloo comparison with FOE 3.3.0, whose exact
+# unconditional score interval (ci_diff) dominates the run time: measured
+# 2.8s at 100x100, 6.1s at 300x300, 16.3s at 500x500 (FOE 3.2.0's test and
+# Newcombe interval took 0.14 / 0.7 / 3s). Only drives the progress bar.
+_EST_BASE_S = 2.6
+_EST_COEF = 8e-7
+_EST_EXP = 1.34
 
 # The z-test's normal approximation is shaky when any arm has fewer than this
 # many successes or failures.
@@ -358,7 +359,7 @@ def display_comparison(r: ComparisonResult, confidence_level: int, method: str, 
         help=f"Significant when below α = {r.alpha:.4f}.",
     )
 
-    ci_name = "Newcombe interval" if method == "boschloo" else "Confidence interval"
+    ci_name = "Exact score interval" if method == "boschloo" else "Confidence interval"
     st.write(
         f"**{ci_name} for the difference ({confidence_level}%"
         f"{', Šidák-adjusted' if sidak else ''}):** "
