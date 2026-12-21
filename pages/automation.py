@@ -52,8 +52,8 @@ from utility.automation_engine import (
     run_pretest_analysis_seasonal,
     collapse_to_per_visitor,
     build_airtable_payload,
+    default_field_map,
     apply_field_map,
-    best_match_field,
     guess_field_by_hints,
 )
 from foe.frequentist import risk as foe_risk
@@ -67,7 +67,7 @@ STEPS = [
     "1. Fetch data",
     "2. Choose analysis",
     "3. Review results",
-    "4. AI conclusion",
+    "4. Conclusion",
     "5. Send results",
 ]
 
@@ -1289,7 +1289,7 @@ def _render_stage_results():
             st.session_state["auto_stage"] = 2
             st.rerun()
     with col_next:
-        if st.button("Continue to AI conclusion →", type="primary"):
+        if st.button("Continue to conclusion →", type="primary"):
             st.session_state["auto_stage"] = 4
             st.rerun()
 
@@ -1545,10 +1545,11 @@ def _render_stage_ai():
         st.rerun()
         return
 
-    st.subheader("Step 4 — AI conclusion (optional)")
+    st.subheader("Step 4 — Conclusion")
     st.caption(
-        "Sends the result payload to Gemini for a short written interpretation. "
-        "Entirely optional — skip straight to sending if you don't want one."
+        "Optionally have Gemini write a short interpretation of the results, and/or "
+        "write your own conclusion below — both can be sent to Airtable in Step 5. "
+        "Entirely optional — skip straight to sending if you don't want either."
     )
 
     st.markdown("**Where's this experiment tracked in Airtable?**")
@@ -1680,19 +1681,41 @@ def _render_stage_ai():
                 with st.expander("Technical details"):
                     st.code(result["error"] or "No further details.")
 
+    payload = dict(payload)
     ai_conclusion = st.session_state.get("auto_ai_conclusion")
     if ai_conclusion:
-        st.markdown("**Conclusion**")
+        st.markdown("**AI conclusion**")
         st.markdown(ai_conclusion)
         include = st.checkbox(
-            "Include this conclusion in the Airtable payload", value=True, key="auto_ai_include",
+            "Include the AI conclusion in the Airtable payload", value=True, key="auto_ai_include",
         )
-        payload = dict(payload)
         if include:
             payload["ai_conclusion"] = ai_conclusion
         else:
             payload.pop("ai_conclusion", None)
-        st.session_state["auto_payload"] = payload
+
+    st.divider()
+    st.markdown("**Your conclusion**")
+    # Streamlit drops a widget's state once it stops being rendered (e.g.
+    # moving on to Step 5), so the text lives under its own key and is
+    # re-seeded into the widget whenever Step 4 renders again.
+    if "auto_conclusion_input" not in st.session_state:
+        st.session_state["auto_conclusion_input"] = st.session_state.get("auto_conclusion", "")
+    if ai_conclusion and st.button("📋 Start from the AI conclusion", key="auto_conclusion_copy_ai"):
+        # Must be set before the text_area below is instantiated this run.
+        st.session_state["auto_conclusion_input"] = ai_conclusion
+    conclusion = st.text_area(
+        "Conclusion (sent to Airtable's Conclusion / Conclusie field)",
+        key="auto_conclusion_input",
+        height=180,
+        placeholder="e.g. Variation B won on conversion rate; implement and follow up on AOV.",
+    ).strip()
+    st.session_state["auto_conclusion"] = conclusion
+    if conclusion:
+        payload["conclusion"] = conclusion
+    else:
+        payload.pop("conclusion", None)
+    st.session_state["auto_payload"] = payload
 
     st.divider()
     col_back, col_next = st.columns(2)
@@ -1701,7 +1724,7 @@ def _render_stage_ai():
             st.session_state["auto_stage"] = 3
             st.rerun()
     with col_next:
-        label = "Continue to send →" if ai_conclusion else "Skip — continue to send →"
+        label = "Continue to send →" if (ai_conclusion or conclusion) else "Skip — continue to send →"
         if st.button(label, type="primary"):
             st.session_state["auto_stage"] = 5
             st.rerun()
@@ -1721,7 +1744,7 @@ def _render_json_download(payload: dict):
 
 
 def _render_back_to_results_button():
-    if st.button("← Back to AI conclusion"):
+    if st.button("← Back to conclusion"):
         st.session_state["auto_stage"] = 4
         st.rerun()
 
@@ -2011,10 +2034,11 @@ def _render_stage_send():
                     mapping_key = f"airtable_fieldmap_{base_id}_{table['id']}"
                     stored_mapping: dict = st.session_state.get(mapping_key, {})
 
+                    defaults = default_field_map(list(table_payload), table["fields"], stored_mapping)
                     field_map: dict = {}
                     for key in table_payload:
                         label = FIELD_LABELS.get(key, key)
-                        default = stored_mapping.get(key) or best_match_field(key, table["fields"])
+                        default = defaults.get(key)
                         field_default_idx = field_options.index(default) if default in field_options else 0
                         chosen = st.selectbox(
                             label, options=field_options, index=field_default_idx,

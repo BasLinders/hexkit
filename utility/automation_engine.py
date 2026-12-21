@@ -48,6 +48,7 @@ FIELD_LABELS = {
     "effect_on_revenue": "Effect on revenue",
     "pretest_mde_table": "Pre-test MDE table",
     "ai_conclusion": "AI conclusion",
+    "conclusion": "Conclusion",
     "description": "Short description",
 }
 
@@ -67,9 +68,22 @@ DEFAULT_FIELD_NAME_HINTS: dict[str, list[str]] = {
     "continuous_test_name": ["test used (continuous)"],
     "effect_on_revenue": ["effect on revenue", "effect op omzet"],
     "pretest_mde_table": ["pre-test mde table", "pre-test analysis"],
-    "ai_conclusion": ["ai conclusion", "conclusion", "conclusie"],
+    "ai_conclusion": ["ai conclusion", "ai conclusie", "conclusion", "conclusie"],
+    "conclusion": ["conclusion", "conclusie"],
     "description": ["description"],
 }
+
+# Field names a key's hints must never default to, even via the substring
+# pass — the human-written "conclusion" would otherwise grab an "AI
+# conclusion" field in a table that has no plain "Conclusie" field.
+_FIELD_NAME_EXCLUDES: dict[str, list[str]] = {
+    "conclusion": ["ai conclusion", "ai conclusie"],
+}
+
+# When two payload keys' hints land on the same field, the earlier key here
+# claims it — the human-written conclusion outranks the AI one, since a
+# base with a single "Conclusie" field should get what the user wrote.
+_DEFAULT_CLAIM_PRIORITY = ["conclusion", "ai_conclusion"]
 
 _TAIL_MAP = {
     "Two-sided": AlternativeHypothesis.TWO_SIDED,
@@ -741,6 +755,7 @@ def build_airtable_payload(
     end_date: Optional[str] = None,
     pretest_result: Optional[dict] = None,
     ai_conclusion: Optional[str] = None,
+    conclusion: Optional[str] = None,
 ) -> dict:
     """
     Builds the automation result keyed by internal semantic names (e.g.
@@ -768,6 +783,8 @@ def build_airtable_payload(
 
     if ai_conclusion:
         fields["ai_conclusion"] = ai_conclusion
+    if conclusion:
+        fields["conclusion"] = conclusion
 
     if frequentist_result:
         fields["p_value"] = round(frequentist_result["p_value"], 6)
@@ -851,3 +868,32 @@ def best_match_field(internal_key: str, available_fields: list) -> Optional[str]
     or no match, leaving the choice to the user.
     """
     return guess_field_by_hints(DEFAULT_FIELD_NAME_HINTS.get(internal_key, []), available_fields)
+
+
+def default_field_map(keys: list, available_fields: list, stored_mapping: Optional[dict] = None) -> dict:
+    """
+    Pre-selected Airtable field per payload key for the Send step's mapping
+    UI: the user's remembered choice if there is one, else a hint match
+    (best_match_field). A hint-guessed field is never handed to two keys —
+    the remembered choices and _DEFAULT_CLAIM_PRIORITY's keys claim first —
+    so e.g. "AI conclusion" and "Conclusion" don't both default onto a
+    single "Conclusie" column and silently overwrite each other.
+    """
+    stored_mapping = stored_mapping or {}
+    defaults: dict = {k: stored_mapping[k] for k in keys if stored_mapping.get(k)}
+    claimed = set(defaults.values())
+    ordered = sorted(
+        (k for k in keys if k not in defaults),
+        key=lambda k: _DEFAULT_CLAIM_PRIORITY.index(k) if k in _DEFAULT_CLAIM_PRIORITY else len(_DEFAULT_CLAIM_PRIORITY),
+    )
+    for key in ordered:
+        excludes = [_normalize_field_name(e) for e in _FIELD_NAME_EXCLUDES.get(key, [])]
+        candidates = [
+            f for f in available_fields
+            if f not in claimed and not any(e in _normalize_field_name(f) for e in excludes)
+        ]
+        guess = best_match_field(key, candidates)
+        if guess:
+            defaults[key] = guess
+            claimed.add(guess)
+    return defaults
