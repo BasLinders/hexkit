@@ -1,53 +1,66 @@
 """
-Optional foe.data backend for utility.sql_builder.
-
-USING_FOE_BACKEND is the one switch every builder checks (as
-_foe.USING_FOE_BACKEND, so patching it here affects them all). When foe
-isn't installed, the foe names below are None and never touched.
+Translation from Hexkit's dataclasses (params.py) to foe.data's extraction
+params, plus SqlBuildError for inputs FOE rejects.
 """
 from __future__ import annotations
+from contextlib import contextmanager
 from datetime import date as _date
-import warnings
+from typing import Iterator
 
-from .params import BinomialParams, ContinuousParams, ExperimentConfig, CUSTOM_KPI_NAME
+from pydantic import ValidationError
 
-try:
-    from foe.data.sql import experiments as _foe_experiments
-    from foe.core.models import (
-        BQConnectionConfig as _FoeBQConnectionConfig,
-        DateRange as _FoeDateRange,
-        ExperimentDefinition as _FoeExperimentDefinition,
-        VariantPair as _FoeVariantPair,
-        BaselineExtractionParams as _FoeBaselineExtractionParams,
-        BinomialExtractionParams as _FoeBinomialExtractionParams,
-        ContinuousExtractionParams as _FoeContinuousExtractionParams,
-        SequentialExtractionParams as _FoeSequentialExtractionParams,
-        InteractionExtractionParams as _FoeInteractionExtractionParams,
-        KpiEvent as _FoeKpiEvent,
-    )
-    # Plain Literal strings from this module's own dataclasses (e.g.
-    # p.output_type == "binomial") are passed straight through to foe's
-    # Pydantic str-Enum fields below without importing/referencing the enum
-    # classes themselves -- Pydantic coerces "binomial" -> BaselineOutputType
-    # .BINOMIAL automatically since the values match verbatim.
-    USING_FOE_BACKEND = True
-except ImportError:
-    USING_FOE_BACKEND = False
-    _foe_experiments = None
-    _FoeBQConnectionConfig = _FoeDateRange = None
-    _FoeExperimentDefinition = _FoeVariantPair = None
-    _FoeBaselineExtractionParams = _FoeBinomialExtractionParams = None
-    _FoeContinuousExtractionParams = _FoeSequentialExtractionParams = None
-    _FoeInteractionExtractionParams = _FoeKpiEvent = None
+from foe.data.sql import experiments as _foe_experiments
+from foe.core.models import (
+    BQConnectionConfig as _FoeBQConnectionConfig,
+    DateRange as _FoeDateRange,
+    ExperimentDefinition as _FoeExperimentDefinition,
+    VariantPair as _FoeVariantPair,
+    BaselineExtractionParams as _FoeBaselineExtractionParams,
+    BinomialExtractionParams as _FoeBinomialExtractionParams,
+    ContinuousExtractionParams as _FoeContinuousExtractionParams,
+    SequentialExtractionParams as _FoeSequentialExtractionParams,
+    InteractionExtractionParams as _FoeInteractionExtractionParams,
+    KpiEvent as _FoeKpiEvent,
+)
+# Plain Literal strings from this package's own dataclasses (e.g.
+# p.output_type == "binomial") are passed straight through to foe's
+# Pydantic str-Enum fields below without importing/referencing the enum
+# classes themselves -- Pydantic coerces "binomial" -> BaselineOutputType
+# .BINOMIAL automatically since the values match verbatim.
+
+from .params import (
+    BinomialParams,
+    ContinuousParams,
+    ExperimentConfig,
+    CUSTOM_KPI_NAME,
+)
 
 
-def _warn_foe_fallback(op: str, exc: Exception) -> None:
-    warnings.warn(
-        f"sql_builder.{op}: foe.data backend raised {exc!r} -- falling back "
-        f"to the native implementation.",
-        RuntimeWarning,
-        stacklevel=3,
-    )
+class SqlBuildError(ValueError):
+    """FOE rejected the export inputs. str(error) is a readable message,
+    one line per problem, fit to show to the user."""
+
+
+def _format_validation_error(e: ValidationError) -> str:
+    lines = []
+    for err in e.errors():
+        msg = err["msg"].removeprefix("Value error, ")
+        # e.title is the FOE model that failed (e.g. VariantPair), so a bare
+        # field name like "string" still says what it belongs to.
+        loc = ".".join([e.title, *(str(part) for part in err["loc"])])
+        lines.append(f"{loc}: {msg}" if err["loc"] else msg)
+    return "\n".join(lines)
+
+
+@contextmanager
+def _readable_errors() -> Iterator[None]:
+    """Turns FOE's input errors into SqlBuildError."""
+    try:
+        yield
+    except ValidationError as e:
+        raise SqlBuildError(_format_validation_error(e)) from e
+    except ValueError as e:
+        raise SqlBuildError(str(e)) from e
 
 
 def _foe_connection(project: str, dataset: str) -> "_FoeBQConnectionConfig":

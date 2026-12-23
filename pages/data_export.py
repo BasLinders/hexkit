@@ -26,8 +26,10 @@ from utility.bq_ui_components import (
     render_user_filter,
     render_sql_viewer,
     render_combined_execution_gate,
+    render_sql_build_error,
 )
 from utility.sql_builder import (
+    SqlBuildError,
     BaselineParams,
     BinomialParams,
     ContinuousParams,
@@ -854,12 +856,16 @@ def run() -> None:
     if params is None:
         st.stop()
 
-    if mode == "experiment":
-        _run_experiment_mode(project, dataset, params)
-        return
+    try:
+        if mode == "experiment":
+            _run_experiment_mode(project, dataset, params)
+            return
 
-    # --- SQL preview ---------------------------------------------------------
-    sql = _build_sql(mode, params)
+        # --- SQL preview -----------------------------------------------------
+        sql = _build_sql(mode, params)
+    except SqlBuildError as e:
+        render_sql_build_error(e)
+        st.stop()
     render_sql_viewer(sql, key=f"{mode}_sql")
 
     # --- Execution gate ------------------------------------------------------

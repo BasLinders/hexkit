@@ -24,8 +24,10 @@ from utility.bq_ui_components import (
     render_execution_gate,
     render_combined_execution_gate,
     render_sql_viewer,
+    render_sql_build_error,
 )
 from utility.sql_builder import (
+    SqlBuildError,
     CUSTOM_KPI_COLUMN,
     BaselineParams,
     BinomialParams,
@@ -273,13 +275,17 @@ def _render_stage_fetch():
                 filter_type=filter_type,
                 filter_value=filter_value,
             )
-            baseline_sql = build_baseline(baseline_params)
-            render_sql_viewer(baseline_sql, key="auto_pretest_sql")
-            pretest_result_key = "auto_pretest_daily_result" if use_seasonal_pretest else "auto_pretest_result"
-            render_execution_gate(
-                project, baseline_sql, result_key=pretest_result_key, allow_preview=True,
-                dataset=dataset,
-            )
+            try:
+                baseline_sql = build_baseline(baseline_params)
+            except SqlBuildError as e:
+                render_sql_build_error(e)
+            else:
+                render_sql_viewer(baseline_sql, key="auto_pretest_sql")
+                pretest_result_key = "auto_pretest_daily_result" if use_seasonal_pretest else "auto_pretest_result"
+                render_execution_gate(
+                    project, baseline_sql, result_key=pretest_result_key, allow_preview=True,
+                    dataset=dataset,
+                )
 
     st.divider()
     st.subheader("Data to fetch")
@@ -389,15 +395,21 @@ def _render_stage_fetch():
         )
 
     need_page_location, need_payment_type = experiment_shared_scan_flags(binomial_params, continuous_params)
-    shared_scan_select = build_shared_scan_select(
-        project, dataset, start_date, end_date, param_key,
-        need_page_location, need_payment_type,
-    )
+    try:
+        shared_scan_select = build_shared_scan_select(
+            project, dataset, start_date, end_date, param_key,
+            need_page_location, need_payment_type,
+        )
+        binomial_chain = build_binomial_from_shared_scan(binomial_params) if binomial_params else None
+        continuous_chain = build_continuous_from_shared_scan(continuous_params) if continuous_params else None
+    except SqlBuildError as e:
+        render_sql_build_error(e)
+        return
 
-    if binomial_params and continuous_params:
+    if binomial_chain and continuous_chain:
         create_temp_sql = build_experiment_shared_scan_temp_table_sql(shared_scan_select)
-        binomial_sql   = build_experiment_session_output_sql(build_binomial_from_shared_scan(binomial_params))
-        continuous_sql = build_experiment_session_output_sql(build_continuous_from_shared_scan(continuous_params))
+        binomial_sql   = build_experiment_session_output_sql(binomial_chain)
+        continuous_sql = build_experiment_session_output_sql(continuous_chain)
 
         render_sql_viewer(
             f"{create_temp_sql}\n{binomial_sql}\n{continuous_sql}",
@@ -409,11 +421,8 @@ def _render_stage_fetch():
             result_key_prefix="auto",
         )
     else:
-        label = "binomial" if binomial_params else "continuous"
-        chain = (
-            build_binomial_from_shared_scan(binomial_params) if binomial_params
-            else build_continuous_from_shared_scan(continuous_params)
-        )
+        label = "binomial" if binomial_chain else "continuous"
+        chain = binomial_chain or continuous_chain
         sql = build_experiment_single_output_sql(shared_scan_select, chain)
         render_sql_viewer(sql, key="auto_sql")
         render_execution_gate(

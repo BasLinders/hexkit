@@ -4,8 +4,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Optional
 
 # BinomialParams.custom_kpi_event becomes one FOE KpiEvent with this name, and
-# FOE names its output column kpi_<name>. The native fallback emits the same
-# column, so callers read CUSTOM_KPI_COLUMN whichever backend built the SQL.
+# FOE names its output column kpi_<name>: callers read CUSTOM_KPI_COLUMN.
 CUSTOM_KPI_NAME = "custom"
 CUSTOM_KPI_COLUMN = f"kpi_{CUSTOM_KPI_NAME}"
 

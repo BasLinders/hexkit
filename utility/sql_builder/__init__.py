@@ -3,23 +3,16 @@ utility.sql_builder
 Generates BigQuery SQL for each export mode from structured user inputs.
 No hardcoded limits on variants or experiments.
 
-foe.data backend
------------------
-foe.data.sql.experiments is a ported, hardened copy of this module's own
-build_* logic (see foe/data/sql/experiments.py's docstring) -- same GA4
-schema assumptions, same CTE shapes, plus SQL-literal escaping this module
-never had. Every build_* function in this package tries that backend first and falls
-back to this module's own (unchanged) implementation -- renamed with a
-_native_ prefix -- if foe isn't installed or the translated call raises for
-any reason. USING_FOE_BACKEND reports which path is live; callers (pages/
-data_export.py) are unaffected either way -- same dataclasses in, same SQL
-strings out.
+The SQL itself comes from foe.data.sql.experiments (a required dependency).
+This package keeps Hexkit's own input dataclasses -- what pages/data_export.py
+and pages/automation.py build from the UI -- and translates them into FOE's
+extraction params. Inputs FOE rejects raise SqlBuildError, whose message can
+be shown to the user as-is.
 
 Layout
 ------
 params.py       -- the input dataclasses, one per export mode
-_foe.py         -- optional foe.data import, USING_FOE_BACKEND, translation helpers
-_common.py      -- small SQL fragments shared by several builders
+_foe.py         -- translation to FOE's params, SqlBuildError
 baseline.py     -- build_baseline (pre-test baseline export)
 binomial.py     -- build_binomial
 continuous.py   -- build_continuous
@@ -30,11 +23,10 @@ autodetect.py   -- build_autodetect_* helper queries
 
 Import from this package (utility.sql_builder), not from the submodules.
 
-experiment_shared_scan_flags and the build_experiment_*_sql wrappers stay
-native-only: they're pure boolean/string-wrapping logic with no GA4-schema
-content, so there's nothing for a second backend to get right or wrong.
+experiment_shared_scan_flags and the build_experiment_*_sql wrappers are
+Hexkit's own: pure boolean/string-wrapping logic with no GA4-schema content.
 """
-from ._foe import USING_FOE_BACKEND
+from ._foe import SqlBuildError
 from .params import (
     CUSTOM_KPI_COLUMN,
     VariantPair,
@@ -66,7 +58,7 @@ from .autodetect import (
 )
 
 __all__ = [
-    "USING_FOE_BACKEND",
+    "SqlBuildError",
     "CUSTOM_KPI_COLUMN",
     "VariantPair",
     "ExperimentConfig",
