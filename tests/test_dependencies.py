@@ -17,7 +17,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 REQUIREMENTS = (REPO / "requirements.txt").read_text()
 # The FOE ref requirements.txt pins: a release tag (e.g. "v3.0.0") or a full commit SHA.
-FOE_REF = "v3.7.0"
+FOE_REF = "a17739a965ff339bd591c1c3a0aed50d5a1f5800"
 
 LOCAL = {"pages", "utility", "hidden_pages"}
 

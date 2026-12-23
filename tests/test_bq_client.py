@@ -95,3 +95,30 @@ def test_signed_out_monthly_usage_returns_an_error_dict(signed_out, st_log):
     assert result["used_bytes"] == 0
     assert result["remaining_display"] == "1000.00 GB"
     assert result["permission_denied"] is False
+
+
+def test_list_projects_needs_no_project_in_the_environment(monkeypatch, tmp_path, st_log):
+    """The real DataEngine, before a project is chosen: FOE must not build a
+    BigQuery client (which needs a project) just to list projects."""
+    from google.oauth2.credentials import Credentials
+    import foe.data.engine as foe_engine
+
+    for var in ("GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))  # no gcloud default project
+
+    class FakeProjectsClient:
+        def __init__(self, credentials):
+            self.credentials = credentials
+
+        def search_projects(self):
+            Project = type("Project", (), {})
+            p = Project()
+            p.project_id, p.display_name = "ga4-prod", "GA4 Production"
+            return [p]
+
+    monkeypatch.setattr(foe_engine._resourcemanager_v3, "ProjectsClient", FakeProjectsClient)
+    monkeypatch.setattr(bq, "get_credentials", lambda: Credentials(token="user-token"))
+
+    assert bq.list_projects() == {"ga4-prod": "GA4 Production"}
+    assert st_log.texts("warning") == ""
