@@ -36,6 +36,7 @@ content, so there's nothing for a second backend to get right or wrong.
 """
 from ._foe import USING_FOE_BACKEND
 from .params import (
+    CUSTOM_KPI_COLUMN,
     VariantPair,
     ExperimentConfig,
     BaselineParams,
@@ -66,6 +67,7 @@ from .autodetect import (
 
 __all__ = [
     "USING_FOE_BACKEND",
+    "CUSTOM_KPI_COLUMN",
     "VariantPair",
     "ExperimentConfig",
     "BaselineParams",

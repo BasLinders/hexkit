@@ -26,6 +26,7 @@ from utility.bq_ui_components import (
     render_sql_viewer,
 )
 from utility.sql_builder import (
+    CUSTOM_KPI_COLUMN,
     BaselineParams,
     BinomialParams,
     ContinuousParams,
@@ -89,7 +90,7 @@ CONVERSION_KPI_OPTIONS = {**PRETEST_KPI_OPTIONS, "Other": "custom"}
 CONVERSION_KPI_COLUMNS = {
     "purchase": "users_with_transaction",
     "add_to_cart": "add_to_cart",
-    "custom": "custom_kpi_conversions",
+    "custom": CUSTOM_KPI_COLUMN,
 }
 
 

@@ -21,7 +21,7 @@ from ._foe import (
     _warn_foe_fallback,
 )
 from ._common import _table_ref, _suffix_filter, _variant_case_block
-from .params import BinomialParams, ContinuousParams
+from .params import BinomialParams, ContinuousParams, CUSTOM_KPI_COLUMN
 
 
 def experiment_shared_scan_flags(
@@ -458,7 +458,7 @@ ideal_users AS (
     if p.kpi_create_account:
         select_cols.append("  SUM(has_created_account) AS account_creation_page_visits")
     if p.custom_kpi_event:
-        select_cols.append("  SUM(has_custom_conversion) AS custom_kpi_conversions")
+        select_cols.append(f"  SUM(has_custom_conversion) AS {CUSTOM_KPI_COLUMN}")
 
     select_block = ",\n".join(select_cols)
 
