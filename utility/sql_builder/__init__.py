@@ -5,7 +5,7 @@ No hardcoded limits on variants or experiments.
 
 The SQL itself comes from foe.data.sql.experiments (a required dependency).
 This package keeps Hexkit's own input dataclasses -- what pages/data_export.py
-and pages/automation.py build from the UI -- and translates them into FOE's
+and utility/automation_ui/fetch.py build from the UI -- and translates them into FOE's
 extraction params. Inputs FOE rejects raise SqlBuildError, whose message can
 be shown to the user as-is.
 

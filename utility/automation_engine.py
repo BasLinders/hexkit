@@ -336,8 +336,9 @@ def collapse_to_per_visitor(df: "pd.DataFrame", kpi: str = "purchase_revenue") -
     Collapses a raw continuous fetch to exactly one row per (variant, visitor),
     summing `kpi` across any separate orders a visitor placed in the date range.
 
-    automation.py's continuous fetch (build_continuous_from_shared_scan) is
-    one row per (visitor, order) pair, not one row per visitor -- its
+    The automation page's continuous fetch (utility/automation_ui/fetch.py,
+    build_continuous_from_shared_scan) is one row per (visitor, order) pair,
+    not one row per visitor -- its
     ecommerce_data CTE groups by (user, transaction) to preserve per-order
     values for RPT mode, and the final SELECT joins that back to one-row-per-
     user variant_data on user_pseudo_id alone. A visitor with 2+ separate
@@ -456,7 +457,8 @@ def run_continuous_analysis(
     from the test's own interval (interval_method "lognormal"), otherwise
     from the delta method ("delta").
 
-    automation.py's continuous fetch always uses the "all_users" (LEFT JOIN)
+    The automation page's continuous fetch (utility/automation_ui/fetch.py)
+    always uses the "all_users" (LEFT JOIN)
     query mode, so every exposed visitor gets at least one row, non-buyers as
     NULL revenue (zero-filled below) rather than dropped. A visitor who placed
     more than one separate order within the date range gets *multiple* rows,
@@ -643,8 +645,9 @@ def run_pretest_analysis(
     fixed to num_variants=2 (this automation flow only supports one control +
     one variation). `weekly_visitors`/`weekly_conversions` are the pre-period
     total for the chosen KPI, already averaged down to a single full
-    Monday-Sunday week (see automation.py's baseline-fetch step, which sums
-    the whole pre-period and divides by the number of weeks queried).
+    Monday-Sunday week (see utility/automation_ui/fetch.py's baseline-fetch
+    step, which sums the whole pre-period and divides by the number of weeks
+    queried).
     """
     alternative = _TAIL_MAP[tail]
     risk_pct = confidence_level * 100
@@ -860,8 +863,8 @@ def guess_field_by_hints(hints: list[str], available_fields: list) -> Optional[s
     """
     Matches a list of candidate names against a table's real field names —
     shared by best_match_field (Airtable-push field assignment) and
-    automation.py's read-side lookups (experiment ID, Hypothesis, Custom
-    Code fields on an existing record). Returns None if there's no match.
+    the automation page's read-side lookups (utility/automation_ui/_airtable.py:
+    experiment ID, Hypothesis, Custom Code fields on an existing record). Returns None if there's no match.
 
     Tries, in order: case-insensitive exact match against any hint, then a
     normalized (spaces/punctuation stripped) exact match, then a normalized

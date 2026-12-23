@@ -1,5 +1,6 @@
 """
-utility/automation_engine.py and the automation page's continuous results.
+utility/automation_engine.py and the automation page's continuous results
+(utility/automation_ui/results.py).
 
 run_continuous_analysis runs FOE's heuristic route with the count-data gate
 off (FOE 3.2.0 recommends it for revenue: the lognormal test of means where
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
-import pages.automation as automation
+from utility.automation_ui import results as automation_results
 from utility.continuous_notes import orders_note, ratio_group_stats
 from conftest import GROUP_COL, gamma_with_mean, per_visitor
 from foe.continuous import ContinuousMetricEngine
@@ -257,7 +258,7 @@ def _render(session_state, cont):
         "auto_results": {"continuous": cont}, "auto_control": None,
         "auto_variation": None, "auto_revenue_source": "continuous",
     })
-    automation._render_stage_results()
+    automation_results.render_stage_results()
 
 
 def test_results_block_shows_means_test_then_distribution_test(st_log, session_state, buyers_frame):
@@ -478,7 +479,7 @@ def test_mean_comparison_caption_says_when_the_ratio_interval_is_unbounded():
     mc = {"variant": "B", "control": "A", "method": "delta", "mean_variant": 50.0,
           "mean_control": 48.0, "ratio": 1.04, "confidence_level": 0.95,
           "ratio_ci_low": float("-inf"), "ratio_ci_high": float("inf")}
-    text = automation._mean_comparison_caption(mc)
+    text = automation_results.mean_comparison_caption(mc)
     assert "CI unbounded" in text and "inf" not in text.replace("unbounded", "")
 
 

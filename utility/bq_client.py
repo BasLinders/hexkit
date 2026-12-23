@@ -36,7 +36,7 @@ from google_auth_oauthlib.flow import Flow
 # through foe.data.DataEngine (a required dependency), built per call from
 # the current session's credentials. The functions below keep Hexkit's own
 # signatures and return dict shapes, plus the warnings and error dicts the UI
-# relies on -- callers (pages/data_export.py, pages/automation.py) see no
+# relies on -- callers (pages/data_export.py, the automation page) see no
 # difference.
 #
 # Deliberately NOT routed through DataEngine: the OAuth flow
