@@ -51,9 +51,9 @@ def test_no_custom_kpi_event_adds_no_column(event):
 
 
 def test_automation_reads_the_custom_kpi_column():
-    import pages.automation as automation
+    from utility.automation_ui.configure import CONVERSION_KPI_COLUMNS
 
-    assert automation.CONVERSION_KPI_COLUMNS["custom"] == sb.CUSTOM_KPI_COLUMN
+    assert CONVERSION_KPI_COLUMNS["custom"] == sb.CUSTOM_KPI_COLUMN
 
 
 def test_rejected_inputs_raise_a_readable_error_instead_of_falling_back():
