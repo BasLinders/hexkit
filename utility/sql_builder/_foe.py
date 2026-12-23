@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date as _date
 import warnings
 
-from .params import BinomialParams, ContinuousParams, ExperimentConfig
+from .params import BinomialParams, ContinuousParams, ExperimentConfig, CUSTOM_KPI_NAME
 
 try:
     from foe.data.sql import experiments as _foe_experiments
@@ -23,6 +23,7 @@ try:
         ContinuousExtractionParams as _FoeContinuousExtractionParams,
         SequentialExtractionParams as _FoeSequentialExtractionParams,
         InteractionExtractionParams as _FoeInteractionExtractionParams,
+        KpiEvent as _FoeKpiEvent,
     )
     # Plain Literal strings from this module's own dataclasses (e.g.
     # p.output_type == "binomial") are passed straight through to foe's
@@ -37,7 +38,7 @@ except ImportError:
     _FoeExperimentDefinition = _FoeVariantPair = None
     _FoeBaselineExtractionParams = _FoeBinomialExtractionParams = None
     _FoeContinuousExtractionParams = _FoeSequentialExtractionParams = None
-    _FoeInteractionExtractionParams = None
+    _FoeInteractionExtractionParams = _FoeKpiEvent = None
 
 
 def _warn_foe_fallback(op: str, exc: Exception) -> None:
@@ -86,6 +87,10 @@ def _foe_binomial_params(p: BinomialParams) -> "_FoeBinomialExtractionParams":
         kpi_device_split=p.kpi_device_split,
         kpi_login=p.kpi_login,
         kpi_create_account=p.kpi_create_account,
+        custom_kpis=(
+            [_FoeKpiEvent(name=CUSTOM_KPI_NAME, event_name=p.custom_kpi_event)]
+            if p.custom_kpi_event else []
+        ),
         filter_type=p.filter_type,
         filter_value=p.filter_value,
     )

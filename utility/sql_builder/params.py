@@ -3,6 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal, Optional
 
+# BinomialParams.custom_kpi_event becomes one FOE KpiEvent with this name, and
+# FOE names its output column kpi_<name>. The native fallback emits the same
+# column, so callers read CUSTOM_KPI_COLUMN whichever backend built the SQL.
+CUSTOM_KPI_NAME = "custom"
+CUSTOM_KPI_COLUMN = f"kpi_{CUSTOM_KPI_NAME}"
+
 
 @dataclass
 class VariantPair:
@@ -61,7 +67,8 @@ class BinomialParams:
     # (e.g. lead-gen) — any user firing this exact GA4 event name counts as a
     # conversion, alongside whichever of the above are also enabled. None/""
     # disables it. Zero-cost, same as add_to_cart: event_name is already
-    # selected in shared_scan, so this needs no extra column.
+    # selected in shared_scan, so this needs no extra column. Output column:
+    # CUSTOM_KPI_COLUMN.
     custom_kpi_event: Optional[str] = None
     # Same semantics as BaselineParams.filter_type/filter_value — scopes the
     # experiment population to users who visited a matching page or fired a
