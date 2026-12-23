@@ -1,6 +1,6 @@
 """
 bq_client.py
-Thin wrapper around google-cloud-bigquery and google-auth-oauthlib.
+Thin wrapper around foe.data's DataEngine (BigQuery) and google-auth-oauthlib.
 
 Streamlit Cloud notes
 ---------------------
@@ -26,67 +26,37 @@ import streamlit as st
 
 import pandas as pd
 from google.auth.transport.requests import Request
-from google.cloud import bigquery          # type: ignore[import-untyped]
-from google.cloud import resourcemanager_v3  # type: ignore[import-untyped]
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
 # ---------------------------------------------------------------------------
 # foe.data backend
 # ---------------------------------------------------------------------------
-# foe.data.DataEngine wraps the same BigQuery client calls this module makes
-# by hand (dry_run/run/preview/sessions/monthly_usage) -- see foe/data/
-# engine.py's docstring. Discovery/execution functions below try a
-# per-call DataEngine (built from the current session's credentials) first
-# and fall back to this module's own native implementation -- renamed with a
-# _native_ prefix -- if foe isn't installed, the user isn't authenticated
-# yet, or the call raises for any reason. USING_FOE_BACKEND reports which
-# path is available; callers (pages/data_export.py) are unaffected either
-# way -- same function names, same signatures, same return dict shapes.
+# Project/dataset discovery, dry runs, usage tracking and query execution go
+# through foe.data.DataEngine (a required dependency), built per call from
+# the current session's credentials. The functions below keep Hexkit's own
+# signatures and return dict shapes, plus the warnings and error dicts the UI
+# relies on -- callers (pages/data_export.py, pages/automation.py) see no
+# difference.
 #
-# Deliberately NOT routed through DataEngine in this pass: the OAuth flow
+# Deliberately NOT routed through DataEngine: the OAuth flow
 # (get_auth_url/exchange_code_for_credentials) and the export helpers
 # (df_to_csv_bytes/export_to_sheets, which foe.data has no equivalent for).
 # DataEngine.build_auth_url/exchange_code encode OAuth state differently
 # (notably: never embedding client_secret in the browser-round-tripped
 # `state` param, unlike this module's current get_auth_url) and drop this
 # module's per-page redirect-URI multiplexing -- swapping the login flow
-# itself needs its own dedicated review, not a silent side effect of
-# migrating the data-export query path.
-try:
-    from foe.data import DataEngine as _FoeDataEngine
-    USING_FOE_BACKEND = True
-except ImportError:
-    USING_FOE_BACKEND = False
+# itself needs its own dedicated review.
+from foe.data import DataEngine
 
 
-def _warn_foe_fallback(op: str, exc: Exception) -> None:
-    import warnings
-    warnings.warn(
-        f"bq_client.{op}: foe.data backend raised {exc!r} -- falling back "
-        f"to the native implementation.",
-        RuntimeWarning,
-        stacklevel=3,
-    )
-
-
-def _get_data_engine(project: Optional[str] = None) -> Optional["_FoeDataEngine"]:
-    """
-    Returns a DataEngine built from the current session's credentials, or
-    None if the foe[bigquery] backend isn't installed or no one is signed
-    in yet. Callers must fall back to their own native bigquery.Client path
-    on None -- and on any exception the returned engine later raises, per
-    this module's engine-first/native-fallback pattern.
-    """
-    if not USING_FOE_BACKEND:
-        return None
+def _data_engine(project: Optional[str] = None) -> DataEngine:
+    """DataEngine for the signed-in user. Raises RuntimeError when no one is
+    signed in."""
     creds = get_credentials()
     if not creds:
-        return None
-    try:
-        return _FoeDataEngine.from_credentials(creds, project=project)
-    except Exception:
-        return None
+        raise RuntimeError("Not authenticated. Please sign in first.")
+    return DataEngine.from_credentials(creds, project=project)
 
 
 # ---------------------------------------------------------------------------
@@ -278,17 +248,6 @@ def sign_out():
 
 
 # ---------------------------------------------------------------------------
-# BQ client factory
-# ---------------------------------------------------------------------------
-
-def get_bq_client(project: Optional[str] = None) -> "bigquery.Client":
-    creds = get_credentials()
-    if not creds:
-        raise RuntimeError("Not authenticated. Please sign in first.")
-    return bigquery.Client(credentials=creds, project=project)
-
-
-# ---------------------------------------------------------------------------
 # Project / dataset discovery
 # ---------------------------------------------------------------------------
 
@@ -298,26 +257,10 @@ def list_projects() -> dict[str, str]:
     Returns {project_id: display_name}. display_name may be empty string
     if the project has no friendly name set.
     """
-    engine = _get_data_engine()
-    if engine is not None:
-        try:
-            return engine.list_projects()
-        except Exception as e:
-            _warn_foe_fallback("list_projects", e)
-    return _native_list_projects()
-
-
-def _native_list_projects() -> dict[str, str]:
-    creds = get_credentials()
-    if not creds:
+    if not get_credentials():
         return {}
     try:
-        client = resourcemanager_v3.ProjectsClient(credentials=creds)
-        result = {
-            p.project_id: p.display_name or ""
-            for p in client.search_projects()
-        }
-        return dict(sorted(result.items()))
+        return _data_engine().list_projects()
     except Exception as e:
         st.warning(f"Could not list projects: {e}")
         return {}
@@ -329,23 +272,8 @@ def list_datasets(project: str) -> dict[str, str]:
     Returns {dataset_id: friendly_name}. friendly_name may be empty string
     if the dataset has no friendly name set — this is common for GA4 exports.
     """
-    engine = _get_data_engine(project)
-    if engine is not None:
-        try:
-            return engine.list_datasets(project)
-        except Exception as e:
-            _warn_foe_fallback("list_datasets", e)
-    return _native_list_datasets(project)
-
-
-def _native_list_datasets(project: str) -> dict[str, str]:
     try:
-        client = get_bq_client(project)
-        result = {
-            d.dataset_id: d.friendly_name or ""
-            for d in client.list_datasets()
-        }
-        return dict(sorted(result.items()))
+        return _data_engine(project).list_datasets(project)
     except Exception as e:
         st.warning(f"Could not list datasets in {project}: {e}")
         return {}
@@ -362,59 +290,26 @@ def dry_run(project: str, sql: str) -> dict:
     (CREATE TABLE, INSERT, IF blocks). The sequential export page handles
     this by skipping the dry-run step and showing a warning instead.
     """
-    engine = _get_data_engine(project)
-    if engine is not None:
-        try:
-            est = engine.dry_run(sql)
-            return {
-                "bytes": est.bytes_processed,
-                "gb": est.gb_processed,
-                "display": est.display,
-                "free_tier_pct": est.free_tier_pct,
-                "error": est.error,
-                "is_dml": est.is_dml,
-            }
-        except Exception as e:
-            _warn_foe_fallback("dry_run", e)
-    return _native_dry_run(project, sql)
-
-
-def _native_dry_run(project: str, sql: str) -> dict:
     try:
-        client = get_bq_client(project)
-        job_config = bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)
-        job = client.query(sql, job_config=job_config)
-        bytes_processed = job.total_bytes_processed
-        gb = bytes_processed / 1e9
-        tb_free_gb = 1_000
-        return {
-            "bytes": bytes_processed,
-            "gb": round(gb, 2),
-            "display": _format_bytes(bytes_processed),
-            "free_tier_pct": round((gb / tb_free_gb) * 100, 3),
-            "error": None,
-            "is_dml": False,
-        }
+        engine = _data_engine(project)
     except Exception as e:
-        err_str = str(e)
-        # BQ raises an error if the script contains DDL/DML and dry_run=True
-        is_dml = any(kw in err_str.upper() for kw in ("DDL", "DML", "SCRIPT", "CREATE", "INSERT"))
+        # DataEngine.dry_run reports query errors itself; this only covers
+        # not being signed in or the client failing to build.
         return {
             "bytes": 0, "gb": 0, "display": "N/A",
             "free_tier_pct": 0,
-            "error": err_str,
-            "is_dml": is_dml,
+            "error": str(e),
+            "is_dml": False,
         }
-
-
-def _format_bytes(n: int) -> str:
-    if n < 1_000:
-        return f"{n} B"
-    if n < 1_000_000:
-        return f"{n / 1_000:.1f} KB"
-    if n < 1_000_000_000:
-        return f"{n / 1_000_000:.1f} MB"
-    return f"{n / 1_000_000_000:.2f} GB"
+    est = engine.dry_run(sql)
+    return {
+        "bytes": est.bytes_processed,
+        "gb": est.gb_processed,
+        "display": est.display,
+        "free_tier_pct": est.free_tier_pct,
+        "error": est.error,
+        "is_dml": est.is_dml,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -425,18 +320,14 @@ _FREE_TIER_BYTES: int = 1_000_000_000_000   # 1 TB
 _USAGE_CACHE_TTL: int = 300                  # seconds — re-query at most once per 5 min
 
 
-def _dataset_region(project: str, dataset_id: str) -> str:
-    """
-    Returns the INFORMATION_SCHEMA region prefix for a dataset's location.
-    e.g. 'EU' → 'region-eu', 'us-central1' → 'region-us-central1'.
-    Falls back to 'region-eu' on error.
-    """
-    try:
-        client = get_bq_client(project)
-        ds = client.get_dataset(f"{project}.{dataset_id}")
-        return f"region-{ds.location.lower()}"
-    except Exception:
-        return "region-eu"
+def _format_bytes(n: int) -> str:
+    if n < 1_000:
+        return f"{n} B"
+    if n < 1_000_000:
+        return f"{n / 1_000:.1f} KB"
+    if n < 1_000_000_000:
+        return f"{n / 1_000_000:.1f} MB"
+    return f"{n / 1_000_000_000:.2f} GB"
 
 
 def get_monthly_usage(project: str, dataset_id: str) -> dict:
@@ -476,79 +367,39 @@ def get_monthly_usage(project: str, dataset_id: str) -> dict:
 
 
 def _fetch_monthly_usage(project: str, dataset_id: str) -> dict:
-    engine = _get_data_engine(project)
-    if engine is not None:
-        try:
-            report = engine.monthly_usage(dataset_id, project=project)
-            return {
-                "used_bytes": report.used_bytes,
-                "used_gb": report.used_gb,
-                "used_display": report.used_display,
-                "remaining_bytes": report.remaining_bytes,
-                "remaining_gb": report.remaining_gb,
-                "remaining_display": report.remaining_display,
-                "used_pct": report.used_pct,
-                "query_pct_of_remaining": None,
-                "free_tier_bytes": report.free_tier_bytes,
-                "error": report.error,
-                "permission_denied": report.permission_denied,
-            }
-        except Exception as e:
-            _warn_foe_fallback("monthly_usage", e)
-    return _native_fetch_monthly_usage(project, dataset_id)
-
-
-def _native_fetch_monthly_usage(project: str, dataset_id: str) -> dict:
-    result: dict = {
-        "used_bytes": 0,
-        "used_gb": 0.0,
-        "used_display": "0 B",
-        "remaining_bytes": _FREE_TIER_BYTES,
-        "remaining_gb": round(_FREE_TIER_BYTES / 1e9, 2),
-        "remaining_display": _format_bytes(_FREE_TIER_BYTES),
-        "used_pct": 0.0,
-        "query_pct_of_remaining": None,
-        "free_tier_bytes": _FREE_TIER_BYTES,
-        "error": None,
-        "permission_denied": False,
-    }
-
     try:
-        region = _dataset_region(project, dataset_id)
-        sql = f"""
-SELECT IFNULL(SUM(total_bytes_processed), 0) AS bytes_used
-FROM `{region}`.INFORMATION_SCHEMA.JOBS_BY_PROJECT
-WHERE DATE(creation_time) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
-  AND job_type = 'QUERY'
-  AND state = 'DONE'
-  AND cache_hit = FALSE
-"""
-        client = get_bq_client(project)
-        rows = list(client.query(sql).result())
-        used = int(rows[0]["bytes_used"]) if rows else 0
-        remaining = max(_FREE_TIER_BYTES - used, 0)
-        used_pct = min(round((used / _FREE_TIER_BYTES) * 100, 2), 100.0)
-
-        result.update({
-            "used_bytes": used,
-            "used_gb": round(used / 1e9, 2),
-            "used_display": _format_bytes(used),
-            "remaining_bytes": remaining,
-            "remaining_gb": round(remaining / 1e9, 2),
-            "remaining_display": _format_bytes(remaining),
-            "used_pct": used_pct,
-        })
-
+        engine = _data_engine(project)
     except Exception as e:
-        err = str(e)
-        result["error"] = err
-        result["permission_denied"] = (
-            "ACCESS_DENIED" in err.upper()
-            or "PERMISSION_DENIED" in err.upper()
-            or "does not have bigquery.jobs.list" in err
-        )
-
-    return result
+        # DataEngine.monthly_usage reports query and permission errors in the
+        # report itself; this only covers not being signed in or the client
+        # failing to build. Same shape, nothing used, full budget left.
+        return {
+            "used_bytes": 0,
+            "used_gb": 0.0,
+            "used_display": "0 B",
+            "remaining_bytes": _FREE_TIER_BYTES,
+            "remaining_gb": round(_FREE_TIER_BYTES / 1e9, 2),
+            "remaining_display": _format_bytes(_FREE_TIER_BYTES),
+            "used_pct": 0.0,
+            "query_pct_of_remaining": None,
+            "free_tier_bytes": _FREE_TIER_BYTES,
+            "error": str(e),
+            "permission_denied": False,
+        }
+    report = engine.monthly_usage(dataset_id, project=project)
+    return {
+        "used_bytes": report.used_bytes,
+        "used_gb": report.used_gb,
+        "used_display": report.used_display,
+        "remaining_bytes": report.remaining_bytes,
+        "remaining_gb": report.remaining_gb,
+        "remaining_display": report.remaining_display,
+        "used_pct": report.used_pct,
+        "query_pct_of_remaining": None,
+        "free_tier_bytes": report.free_tier_bytes,
+        "error": report.error,
+        "permission_denied": report.permission_denied,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -557,19 +408,7 @@ WHERE DATE(creation_time) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
 
 def run_query(project: str, sql: str) -> "pd.DataFrame":
     """Execute SQL and return a DataFrame."""
-    engine = _get_data_engine(project)
-    if engine is not None:
-        try:
-            return engine.run(sql)
-        except Exception as e:
-            _warn_foe_fallback("run_query", e)
-    return _native_run_query(project, sql)
-
-
-def _native_run_query(project: str, sql: str) -> "pd.DataFrame":
-    client = get_bq_client(project)
-    job = client.query(sql)
-    return job.result().to_dataframe()
+    return _data_engine(project).run(sql)
 
 
 def create_scan_session(project: str, create_temp_table_sql: str) -> str:
@@ -578,42 +417,13 @@ def create_scan_session(project: str, create_temp_table_sql: str) -> str:
     session enabled, waits for it to finish, and returns the session_id so
     later queries can read that temp table via run_query_in_session.
     """
-    engine = _get_data_engine(project)
-    if engine is not None:
-        try:
-            return engine.create_scan_session(create_temp_table_sql)
-        except Exception as e:
-            _warn_foe_fallback("create_scan_session", e)
-    return _native_create_scan_session(project, create_temp_table_sql)
-
-
-def _native_create_scan_session(project: str, create_temp_table_sql: str) -> str:
-    client = get_bq_client(project)
-    job_config = bigquery.QueryJobConfig(create_session=True)
-    job = client.query(create_temp_table_sql, job_config=job_config)
-    job.result()
-    return job.session_info.session_id
+    return _data_engine(project).create_scan_session(create_temp_table_sql)
 
 
 def run_query_in_session(project: str, sql: str, session_id: str) -> "pd.DataFrame":
     """Runs a query against an existing BigQuery session (e.g. to read a
     TEMP TABLE created by create_scan_session) and returns a DataFrame."""
-    engine = _get_data_engine(project)
-    if engine is not None:
-        try:
-            return engine.run_in_session(sql, session_id)
-        except Exception as e:
-            _warn_foe_fallback("run_query_in_session", e)
-    return _native_run_query_in_session(project, sql, session_id)
-
-
-def _native_run_query_in_session(project: str, sql: str, session_id: str) -> "pd.DataFrame":
-    client = get_bq_client(project)
-    job_config = bigquery.QueryJobConfig(
-        connection_properties=[bigquery.ConnectionProperty(key="session_id", value=session_id)]
-    )
-    job = client.query(sql, job_config=job_config)
-    return job.result().to_dataframe()
+    return _data_engine(project).run_in_session(sql, session_id)
 
 
 def run_combined_export(

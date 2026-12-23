@@ -14,7 +14,7 @@ from utility.bq_client import (
     df_to_csv_bytes, export_to_sheets, autodetect_variants, autodetect_kpis,
     autodetect_event_names,
 )
-from utility.sql_builder import VariantPair, ExperimentConfig
+from utility.sql_builder import VariantPair, ExperimentConfig, SqlBuildError
 
 
 # ---------------------------------------------------------------------------
@@ -836,6 +836,14 @@ def render_export_options(df, key_prefix: str, project: str):
 # ---------------------------------------------------------------------------
 # SQL viewer (collapsible)
 # ---------------------------------------------------------------------------
+
+def render_sql_build_error(error: SqlBuildError) -> None:
+    """Shows why the export query couldn't be built from the current inputs."""
+    st.error(
+        "The query can't be built from these inputs:\n\n"
+        + "\n".join(f"- {line}" for line in str(error).splitlines())
+    )
+
 
 def render_sql_viewer(sql: str, key: str = "sql_viewer"):
     with st.expander("View generated SQL", expanded=False):
