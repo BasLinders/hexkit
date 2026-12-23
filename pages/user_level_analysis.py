@@ -19,7 +19,12 @@ from utility.automation_engine import central_percentile_label, winsorize_contin
 from utility.continuous_notes import (
     LOGNORMAL_TEST,
     NB_TEST,
+    RATIO_MIN_UNITS,
+    RATIO_TEST,
     heavy_tail_note,
+    min_ratio_units,
+    orders_note,
+    ratio_group_stats,
     test_reason,
 )
 from utility.column_mapping import ColumnSpec, apply_mapping, render_column_mapper
@@ -70,6 +75,14 @@ def render_documentation():
         * The unit is a **transaction**; the metric is e.g. average order value or items per order.
         * Rows with a value of **0 are excluded** — they aren't orders.
         * Gamma path: a single Gamma per variant (strictly positive data).
+        * **With a visitor id column** (mapped as *Visitor id*), a buyer's orders are grouped:
+          each variant's total over its number of orders is compared with the
+          **delta-method test of the ratio of totals**, which takes the buyer as the unit.
+          This replaces both paths above. A buyer's orders are related (big spenders place
+          big orders), so testing every order as independent rejects too often: up to 35%
+          at a nominal 5% with many repeat buyers. Without the column, the result says that
+          orders were taken as independent; that is fine only when no buyer placed more
+          than one order.
         * Answers *"did the value/quantity of an order change?"* It does **not** capture a change
           in how many people buy, and carries a mild selection effect (the set of orders
           is itself influenced by the treatment).
@@ -105,7 +118,8 @@ def render_documentation():
 
         For **per-visitor** analysis, include one row per visitor, with `0` in the KPI
         column for visitors who didn't buy. For **per-transaction** analysis, one row per
-        order is enough. The per-transaction business case also needs the visitors per
+        order is enough; add a visitor (user) id column so that a buyer's repeat orders
+        are grouped (see *Analysis unit*). The per-transaction business case also needs the visitors per
         variant: they are counted from your file when it includes the non-buyers, and
         asked for when it only has orders.
 
@@ -187,6 +201,9 @@ def render_documentation():
         """)
     st.write("---")
 
+# Risk flags this page already explains in its own words; others are listed.
+HANDLED_RISK_FLAGS = {"orders_not_clustered", "relative_interval_unbounded"}
+
 # Columns this page works with. Headers in the uploaded file don't have to
 # match: the user maps them in the column-mapping form.
 COLUMN_SPECS = [
@@ -210,7 +227,18 @@ COLUMN_SPECS = [
         "profit", "Profit", required=False,
         keywords=("profit", "margin"),
     ),
+    ColumnSpec(
+        "visitor_id", "Visitor id", required=False,
+        aliases=("user_pseudo_id", "variant_user_pseudo_id", "user_id", "visitor",
+                 "client_id", "customer_id", "unit_id"),
+        # Narrow keywords: a wrong guess (e.g. a count column) would break the test.
+        keywords=("pseudo_id", "user_id", "visitor_id"),
+        help=("The id of the visitor or user that was randomised. Per transaction, a "
+              "buyer's orders are then grouped, so repeat orders don't count as "
+              "independent."),
+    ),
 ]
+UNIT_COL = "visitor_id"
 
 
 # Preprocess data
@@ -260,15 +288,19 @@ def preprocess_data(df):
     return df, errors, notes
 
 def count_visitors_per_variant(df, kpi):
-    """Visitors per variant, counted as rows: {label: count}.
+    """Visitors per variant: {label: count}.
 
-    Needs visitor-level data (one row per visitor, 0 for non-buyers) before
-    zero rows are filtered out. Returns None when any variant has no zero
-    rows: the file then holds orders only, and counting them would give an
-    order rate of 100%.
+    Counted as distinct visitor ids when the file has a visitor id column (a
+    buyer with several orders has several rows), otherwise as rows. Needs
+    visitor-level data (every visitor, 0 for non-buyers) before zero rows are
+    filtered out. Returns None when any variant has no zero rows: the file
+    then holds orders only, and counting them would give an order rate of 100%.
     """
     labels = df['experience_variant_label']
-    counts = labels.groupby(labels, observed=True).size()
+    if UNIT_COL in df.columns:
+        counts = df[UNIT_COL].groupby(labels, observed=True).nunique()
+    else:
+        counts = labels.groupby(labels, observed=True).size()
     zeros = (df[kpi] == 0).groupby(labels, observed=True).sum()
     if counts.empty or (zeros == 0).any():
         return None
@@ -481,46 +513,71 @@ def _render_two_part(result):
     )
 
 
-def _render_mean_comparisons(result):
-    """Each variant against the control from the lognormal test (FOE MeanComparison).
+def _ratio_ci_text(r):
+    if np.isinf(r.ratio_ci_low) or np.isinf(r.ratio_ci_high):
+        return "unbounded"
+    return f"{r.ratio_ci_low:.4f} to {r.ratio_ci_high:.4f}"
 
-    Only the lognormal route with a control fills result.mean_comparisons.
-    Intervals are at 1 − alpha (not Bonferroni-adjusted, unlike the post-hoc
-    table's), from the same draws as the test.
+
+def _render_mean_comparisons(result):
+    """Each variant against the control (FOE MeanComparison).
+
+    The lognormal route and the ratio test (with a control) fill
+    result.mean_comparisons. Intervals are at 1 − alpha (not
+    Bonferroni-adjusted, unlike the post-hoc table's).
     """
     rows = result.mean_comparisons or []
     if not rows:
         return
     level = rows[0].confidence_level
+    is_delta = rows[0].method == "delta"
+    value = "Value per order" if is_delta else "Mean"
     table = pd.DataFrame([
         {
             "Variant": r.variant,
-            "Mean (variant)": round(r.mean_variant, 4),
-            "Mean (control)": round(r.mean_control, 4),
+            f"{value} (variant)": round(r.mean_variant, 4),
+            f"{value} (control)": round(r.mean_control, 4),
             "Difference": round(r.mean_diff, 4),
             "Difference CI": f"{r.ci_low:.4f} to {r.ci_high:.4f}",
             "Ratio": round(r.ratio, 4),
-            "Ratio CI": f"{r.ratio_ci_low:.4f} to {r.ratio_ci_high:.4f}",
+            "Ratio CI": _ratio_ci_text(r),
         }
         for r in rows
     ])
-    st.write(f"**Means against the control '{rows[0].control}' (lognormal test, "
-             f"{level:.0%} intervals)**")
+    if is_delta:
+        st.write(f"**Value per order against the control '{rows[0].control}' (ratio of "
+                 f"totals, {level:.0%} intervals)**")
+    else:
+        st.write(f"**Means against the control '{rows[0].control}' (lognormal test, "
+                 f"{level:.0%} intervals)**")
     st.dataframe(table, hide_index=True)
-    st.caption(
-        "Means estimated under the lognormal model, so they can differ slightly from "
-        "the sample means below. A ratio of 1.05 means the variant's mean is 5% higher. "
-        "These intervals are not adjusted for multiple comparisons; the post-hoc "
-        "table's are."
-    )
+    if is_delta:
+        st.caption(
+            "Each variant's total over its number of orders, with orders grouped by "
+            "buyer (delta method). The ratio CI is Fieller's interval; 'unbounded' means "
+            "the control's value is too imprecise to bound a ratio, so read the "
+            "difference instead. A ratio of 1.05 means the variant's value per order is "
+            "5% higher."
+        )
+    else:
+        st.caption(
+            "Means estimated under the lognormal model, so they can differ slightly from "
+            "the sample means below. A ratio of 1.05 means the variant's mean is 5% higher. "
+            "These intervals are not adjusted for multiple comparisons; the post-hoc "
+            "table's are."
+        )
 
 
-def _business_case_range_note(rows):
+def _business_case_range_note(rows, grouped_orders=False):
     """Which interval each business-case row's confidence range comes from."""
     methods = {r.get("interval_method") for r in rows}
     if "lognormal" in methods:
         return ("Confidence range: the lognormal test's own interval for the difference "
                 "of the means per visitor (two-sided), so it agrees with the test.")
+    if grouped_orders:
+        return ("Confidence range: normal approximation (delta method) from the order "
+                "rates and the standard errors of the value per order, with orders "
+                "grouped by buyer.")
     return ("Confidence range: normal approximation from the standard errors of the "
             "means (delta method).")
 
@@ -536,11 +593,20 @@ def perform_stat_tests_and_conclusions(
     unit_label = f"{kpi_label} per visitor" if unit == "per_visitor" else f"{kpi_label} per transaction"
     st.write(f"_Analysis unit: **{unit_label}**._")
 
+    # Per transaction with a visitor id column, FOE groups a buyer's orders
+    # (delta-method test of the ratio of totals). Per visitor the rows already
+    # are visitors, so the column isn't passed.
+    unit_col = UNIT_COL if unit == "per_transaction" and UNIT_COL in df.columns else None
+
     # FOE compares variant labels as strings. Casting once keeps the control,
     # the post-hoc labels and the business-case keys aligned, also for
     # numeric labels such as 0 / 1.
-    analysis_df = df[[GROUP_COL, kpi]].copy()
+    analysis_df = df[[GROUP_COL, kpi] + ([unit_col] if unit_col else [])].copy()
     analysis_df[GROUP_COL] = analysis_df[GROUP_COL].astype(str)
+    if unit_col:
+        # The "string" dtype keeps empty ids missing (astype(str) would make
+        # them "nan"), so FOE reports them instead of grouping them as one buyer.
+        analysis_df[unit_col] = analysis_df[unit_col].astype("string")
     control = str(control_label) if control_label is not None else None
 
     try:
@@ -549,6 +615,7 @@ def perform_stat_tests_and_conclusions(
             group_col=GROUP_COL,
             approach=APPROACHES[approach],
             unit=AnalysisUnit(unit),
+            unit_col=unit_col,
             control_label=control,
             count_max_unique=int(count_max_unique),
             count_max_unique_ratio=float(count_max_unique_ratio),
@@ -563,11 +630,19 @@ def perform_stat_tests_and_conclusions(
 
     is_heuristic = config.approach == ContinuousApproach.HEURISTIC
     is_count = result.test_name == NB_TEST
+    is_ratio = result.test_name == RATIO_TEST
     labels = [row[GROUP_COL] for row in result.summary_stats]  # sorted, as FOE tests them
     num_groups = len(labels)
 
     # --- 1. Assumption Checks ---
-    if is_heuristic:
+    if is_ratio:
+        # Replaces both routes per transaction; no normality or variance checks run.
+        st.write("### 1. Assumption Checks")
+        st.info("Diagnostic tests (normality/Levene) skipped. With orders grouped by "
+                "buyer, the ratio of totals is compared with the delta method, which "
+                "relies on the number of buyers rather than on the shape of the order "
+                "values.")
+    elif is_heuristic:
         st.write("### 1. Assumption Checks")
         if is_count:
             st.info("**Detected: discrete count metric.** Testing the mean counts with "
@@ -616,6 +691,11 @@ def perform_stat_tests_and_conclusions(
     reason = test_reason(result)
     if reason:
         st.markdown(f"_Reason: {reason}_")
+    few_buyers = min_ratio_units(result)
+    if few_buyers is not None and few_buyers < RATIO_MIN_UNITS:
+        st.warning(f"Treat the result as provisional: a variant has only {few_buyers:,} "
+                   f"buyers, and FOE measured this test's error rate from "
+                   f"{RATIO_MIN_UNITS} buyers a variant.")
 
     if result.test_statistic is not None:
         stat_line = f"* {_label(STAT_LABELS, result.test_statistic_name)} = {result.test_statistic:.4f}"
@@ -642,13 +722,26 @@ def perform_stat_tests_and_conclusions(
 
     for warning in result.warnings:
         st.warning(warning)
+    note = orders_note(result, fix=(
+        "Map the visitor id column in the column mapping above to group a buyer's orders."))
+    if note:
+        st.warning(note)
+    other_flags = [getattr(f, "value", f) for f in result.risk_flags]
+    other_flags = [f for f in other_flags if f not in HANDLED_RISK_FLAGS]
+    if other_flags:
+        st.caption(f"FOE risk flags: {', '.join(other_flags)}.")
 
     # --- Post-hoc ---
     significant_pairs = []
     posthoc = result.posthoc_results
     if posthoc:
         st.info(f"**Post-Hoc Test ({result.posthoc_test_name}):**")
-        if "vs control" in (result.posthoc_test_name or ""):
+        if is_ratio:
+            st.markdown(f"_Each treatment variant's value per order is compared against the "
+                        f"control **'{control}'** with a delta-method z test (orders grouped "
+                        f"by buyer), Bonferroni-corrected. The global p-value is the "
+                        f"smallest adjusted one._")
+        elif "vs control" in (result.posthoc_test_name or ""):
             st.markdown(f"_Reason: the global test was significant. Each treatment variant is "
                         f"compared against the control **'{control}'** with "
                         f"{_posthoc_method(posthoc[0].statistic_name)}, Bonferroni-corrected._")
@@ -666,10 +759,23 @@ def perform_stat_tests_and_conclusions(
 
     # --- 3. Summary Statistics ---
     st.write("### 3. Descriptive Statistics")
-    st.caption(f"Means and standard deviations are computed per {unit_label.split(' per ')[-1]} (analysis unit: {unit_label}).")
     summary_stats = pd.DataFrame(result.summary_stats).set_index(GROUP_COL)
-    st.dataframe(summary_stats)
-    if not summary_stats.empty:
+    if is_ratio:
+        st.caption(f"Per variant: total {kpi_label} over the number of orders, its "
+                   "standard error with orders grouped by buyer (delta method), the "
+                   "buyers and the orders.")
+        st.dataframe(summary_stats.rename(columns={
+            "ratio": f"{kpi_label} per order", "se": "Standard error",
+            "units": "Buyers", "orders": "Orders",
+        }))
+        if not summary_stats.empty:
+            best = summary_stats["ratio"].idxmax()
+            st.write(f"* The variant with the highest {kpi_label} per order is **'{best}'** "
+                     f"({summary_stats['ratio'].max():.4f}).")
+    else:
+        st.caption(f"Means and standard deviations are computed per {unit_label.split(' per ')[-1]} (analysis unit: {unit_label}).")
+        st.dataframe(summary_stats)
+    if not summary_stats.empty and not is_ratio:
         highest_mean_variant = summary_stats['mean'].idxmax()
         highest_mean_value = summary_stats['mean'].max()
         st.write(f"* The variant with the highest mean is **'{highest_mean_variant}'** ({highest_mean_value:.4f}).")
@@ -695,14 +801,19 @@ def perform_stat_tests_and_conclusions(
                 "The difference between a variant and the control is then projected "
                 "over 183 days using the site's average daily visitor volume, with a "
                 "95% confidence range from the standard errors of the underlying means "
-                "(and order rates, for per-transaction). When the lognormal test of "
+                "(and order rates, for per-transaction; with a visitor id column the "
+                "value per order is the ratio of totals, its standard error with a "
+                "buyer's orders grouped). When the lognormal test of "
                 "means was used per visitor, the difference and its range come from "
                 "that test instead (means estimated under the lognormal model), so the "
                 "range agrees with the test."
             )
 
         st.caption(f"_Control (baseline) variant: **{control}**._")
-        group_stats = {row[GROUP_COL]: row for row in result.summary_stats}
+        if is_ratio:
+            group_stats = ratio_group_stats(result.summary_stats, GROUP_COL)
+        else:
+            group_stats = {row[GROUP_COL]: row for row in result.summary_stats}
 
         if control is None or control not in group_stats:
             st.error(
@@ -739,7 +850,7 @@ def perform_stat_tests_and_conclusions(
                     mean_comparisons=(result.mean_comparisons
                                       if unit == "per_visitor" else None),
                 )
-                st.caption(_business_case_range_note(bc_results))
+                st.caption(_business_case_range_note(bc_results, grouped_orders=is_ratio))
 
                 for res in bc_results:
                     st.write(f"**{res['variant']}** vs **{control}**")
@@ -780,12 +891,18 @@ def perform_stat_tests_and_conclusions(
                 st.write("No post-hoc comparisons were available; see the warnings above.")
 
         elif num_groups == 2:
-            means = {row[GROUP_COL]: row["mean"] for row in result.summary_stats}
+            means = {row[GROUP_COL]: row["ratio" if is_ratio else "mean"]
+                     for row in result.summary_stats}
             if result.test_name in ("Mann-Whitney U", "Kruskal-Wallis"):
                 # Rank-test fallback: compares typical values, not means.
                 st.write(f"Values in '{labels[0]}' and '{labels[1]}' differ significantly, "
                          "but this rank test does not compare averages, so no variant "
                          "can be named as having the higher mean.")
+            elif is_ratio:
+                best = max(means, key=lambda label: means[label])
+                st.write(f"The {kpi_label} per order of '{labels[0]}' and '{labels[1]}' differs "
+                         f"significantly; **'{best}'** has the higher value per order "
+                         f"({means[best]:.4f}).")
             else:
                 best = max(means, key=lambda label: means[label])
                 st.write(f"The means of '{labels[0]}' and '{labels[1]}' differ significantly; "
@@ -937,6 +1054,7 @@ def run():
         label="Download CSV Template",
         data=pd.DataFrame({
             "experience_variant_label": ["A", "B", "B", "A"],
+            "visitor_id": ["u1", "u2", "u2", "u3"],
             "total_item_quantity": [5, 2, 4, 1],
             "purchase_revenue": [114.35, 45.74, 91.48, 22.87],
             "profit": [34.10, 12.50, 27.30, 5.60]
@@ -1027,6 +1145,13 @@ def run():
         else:  # per_transaction
             if n_zeros > 0:
                 st.info(f"Per-transaction analysis will exclude {n_zeros:,} zero-value row(s) (non-orders).")
+            if UNIT_COL in df.columns:
+                st.success("A buyer's orders will be grouped by visitor id, so repeat "
+                           "orders don't count as independent.")
+            else:
+                st.info("No visitor id column is mapped, so every order counts as "
+                        "independent. If a buyer can place more than one order, map the "
+                        "visitor (user) id in the column mapping to group their orders.")
 
         # --- Control variant (one selector for post-hocs and business case) ---
         control_label_input = st.selectbox(

@@ -26,7 +26,14 @@ from foe.bayesian import BayesianEngine
 from foe.continuous import ContinuousMetricEngine
 from foe.pretest import PretestEngine
 
-from utility.continuous_notes import heavy_tail_note, route_note, test_reason
+from utility.continuous_notes import (
+    RATIO_TEST,
+    heavy_tail_note,
+    orders_note,
+    ratio_group_stats,
+    route_note,
+    test_reason,
+)
 
 # The Send step discovers each destination base/table's real field names live
 # via Airtable's metadata API (see utility/airtable_client.list_tables) and
@@ -132,7 +139,7 @@ MONETARY_METHOD_NOTES: dict[str, dict[str, list[str]]] = {
         ],
         "cons": [
             "Still uses a normal-approximation (delta-method) CI on top of the Gamma-fitted group means -- inherits the same CLT caveats as Frequentist, just applied to fitted statistics instead of a raw proportion.",
-            "RPT counts buyers only, so its effective sample size can be much smaller than RPV's -- wider, less stable intervals on modest traffic.",
+            "RPT counts buyers only, so its effective sample size can be much smaller than RPV's -- wider, less stable intervals on modest traffic. Its unit is the buyer (orders grouped per buyer, delta method), so many repeat orders from few buyers don't narrow the interval.",
             "Needs the separate continuous/row-level data fetch (extra BigQuery scan cost) that the other two methods don't require.",
         ],
     },
@@ -466,7 +473,14 @@ def run_continuous_analysis(
     mode="rpt" (revenue per transaction): the raw per-order grain *is* what's
     wanted — only buyers should count, so zero-revenue rows are stripped
     before analysis (AnalysisUnit.PER_TRANSACTION) — isolates the order-value
-    effect alone, one observation per order.
+    effect alone. variant_user_pseudo_id is passed as FOE's unit_col, so FOE
+    tests the ratio of totals (revenue over orders per variant) with the
+    delta method, the buyer as the unit: a repeat buyer's orders are related,
+    and testing them as independent rows rejects in up to 35% of experiments
+    at a nominal 5%. The SQL assigns each visitor to their first-exposure
+    variant only, so no unit is in two variants (FOE refuses that). The
+    business case gets the ratio as the value per order, with its delta-method
+    standard error (ratio_group_stats).
 
     Each variant's total exposed visitor count (visitor_counts) is always the
     count of *distinct* visitors, regardless of mode — computed before any
@@ -497,9 +511,11 @@ def run_continuous_analysis(
     if mode == "rpt":
         work = work[work[kpi] != 0.0]
         unit = AnalysisUnit.PER_TRANSACTION
+        unit_col = "variant_user_pseudo_id"
     else:
         work = per_visitor
         unit = AnalysisUnit.PER_VISITOR
+        unit_col = None  # already one row per visitor
 
     winsorize_info = None
     if winsorize_method:
@@ -518,6 +534,7 @@ def run_continuous_analysis(
         group_col="experience_variant_label",
         approach=ContinuousApproach.HEURISTIC,
         unit=unit,
+        unit_col=unit_col,
         control_label=control_label,
         alpha=alpha,
         # Revenue is never a count KPI: switch the count-data gate off, or
@@ -529,7 +546,10 @@ def run_continuous_analysis(
     engine = ContinuousMetricEngine()
     result = engine.run_comparison_suite(work, config)
 
-    group_stats = {row["experience_variant_label"]: row for row in result.summary_stats}
+    if result.test_name == RATIO_TEST:
+        group_stats = ratio_group_stats(result.summary_stats, "experience_variant_label")
+    else:
+        group_stats = {row["experience_variant_label"]: row for row in result.summary_stats}
     monetary_list = engine.run_business_case(
         group_stats=group_stats,
         control_label=control_label,
@@ -581,13 +601,18 @@ def run_continuous_analysis(
         "effect_on_revenue_ci": (monetary["ci_low"], monetary["ci_high"]) if monetary else (0.0, 0.0),
         "interval_method": monetary.get("interval_method") if monetary else None,
         # Lognormal route: the variant's mean against the control's, with
-        # intervals at confidence_level from the test's draws.
+        # intervals at confidence_level from the test's draws. Ratio test
+        # (RPT): the value per order, with Fieller's interval for the ratio.
         "mean_comparison": next(
             (m.model_dump() for m in (result.mean_comparisons or [])
              if m.variant == variation_label),
             None,
         ),
         "heavy_tail_note": heavy_tail_note(result, work, kpi),
+        # FOE's diagnostic codes (e.g. relative_interval_unbounded), and the
+        # warning for orders_not_clustered, which RPT should never carry now.
+        "risk_flags": [getattr(f, "value", f) for f in result.risk_flags],
+        "orders_note": orders_note(result),
         "projection_days": projection_days,
         "winsorize_info": winsorize_info,
         "decision_risk": decision_risk,

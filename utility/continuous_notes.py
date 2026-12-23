@@ -10,6 +10,9 @@ from __future__ import annotations
 import pandas as pd
 
 LOGNORMAL_TEST = "Lognormal test of means"
+# FOE 3.7.0: per transaction with unit_col, the ratio of totals (revenue over
+# orders) per variant, with the buyer as the unit.
+RATIO_TEST = "Delta-method test of ratio of totals"
 GAMMA_TESTS = ("Gamma GLM (Welch test of means)", "Two-Part Hurdle (Welch test of means)")
 
 # FOE (docs/risk-flags.md, "What no flag can catch") advises treating a
@@ -22,6 +25,12 @@ RISK_FLAGS_URL = ("https://github.com/BasLinders/first-order-engine/blob/v3.3.0/
 
 
 NB_TEST = "Welch test on counts"  # FOE's count route (Negative Binomial fit for α only)
+
+# FOE measured the ratio test's error rate from 50 buyers a variant
+# (docs/risk-flags.md, "Orders of the same buyer"); below that it is unmeasured.
+RATIO_MIN_UNITS = 50
+ORDERS_URL = ("https://github.com/BasLinders/first-order-engine/blob/v3.7.0/"
+              "docs/risk-flags.md#orders-of-the-same-buyer")
 
 # Why FOE picked each test, keyed by ContinuousMetricResult.test_name.
 TEST_REASONS = {
@@ -52,6 +61,11 @@ TEST_REASONS = {
         "Residuals are not normal, but each variant's positive values look lognormal "
         "(D'Agostino on their logs), so the means are compared with a lognormal test "
         "(generalized variable)."
+    ),
+    RATIO_TEST: (
+        "Orders are grouped by buyer. Each variant's total over its number of orders "
+        "(the value per order) is compared with the delta method, which takes the buyer "
+        "as the unit, so a buyer's repeat orders are not counted as independent."
     ),
 }
 
@@ -113,6 +127,15 @@ def route_note(result, df: pd.DataFrame, kpi: str,
     """
     if result.test_name == LOGNORMAL_TEST:
         return "The revenue values look lognormal, so this is the preferred test."
+    if result.test_name == RATIO_TEST:
+        intro = ("Orders are grouped by buyer, so repeat orders don't count as "
+                 "independent: this is the preferred test per transaction.")
+        min_units = min_ratio_units(result)
+        if min_units is not None and min_units < RATIO_MIN_UNITS:
+            return (f"{intro} Treat the result as provisional: a variant has only "
+                    f"{min_units:,} buyers, and FOE measured this test's error rate "
+                    f"from {RATIO_MIN_UNITS} buyers a variant.")
+        return intro
     if result.test_name == "Standard ANOVA" or (
         result.test_name == "Welch's ANOVA" and result.is_normal
     ):
@@ -169,3 +192,53 @@ def heavy_tail_note(result, df: pd.DataFrame, kpi: str,
         f"For this route, {rate}. Plan variants of similar size and more buyers per "
         f"variant to confirm. [FOE risk flags]({RISK_FLAGS_URL})"
     )
+
+
+def min_ratio_units(result) -> int | None:
+    """Fewest buyers (units with orders) in any variant of a ratio-test result."""
+    if result.test_name != RATIO_TEST or not result.summary_stats:
+        return None
+    return int(min(row["units"] for row in result.summary_stats))
+
+
+def has_flag(result, code: str) -> bool:
+    """Whether FOE set the risk flag ``code`` (e.g. "orders_not_clustered")."""
+    return any(getattr(f, "value", f) == code for f in (result.risk_flags or []))
+
+
+def orders_note(result, fix: str = "") -> str | None:
+    """Warning for FOE's orders_not_clustered flag, or None when it isn't set.
+
+    FOE sets it per transaction when no unit column was passed: every order is
+    then taken as independent, which holds only when no buyer has a repeat
+    order. ``fix`` says how to get the grouped test on the caller's page.
+    """
+    if not has_flag(result, "orders_not_clustered"):
+        return None
+    return (
+        "**Orders are taken as independent.** This test counts every order as its own "
+        "observation. If a buyer can place more than one order, their orders are "
+        "related, and the p-value and intervals are too narrow: with many repeat "
+        "buyers FOE measured up to 35% false positives (nominal 5%). The result "
+        f"stands only if every buyer placed one order. {fix + ' ' if fix else ''}"
+        f"[FOE risk flags]({ORDERS_URL})"
+    )
+
+
+def ratio_group_stats(summary_stats, group_col: str) -> dict:
+    """Ratio-test summary rows as the {mean, std, count} stats run_business_case takes.
+
+    The value per order is the ratio; count is the number of orders, so the
+    order rate stays orders / visitors. std is chosen so that std / sqrt(count)
+    is the ratio's delta-method standard error, which allows for a buyer's
+    orders being related.
+    """
+    return {
+        row[group_col]: {
+            group_col: row[group_col],
+            "mean": row["ratio"],
+            "std": row["se"] * row["orders"] ** 0.5,
+            "count": row["orders"],
+        }
+        for row in summary_stats
+    }

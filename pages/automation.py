@@ -783,7 +783,9 @@ def _render_stage_configure():
                     "RPV: every exposed visitor counts, non-buyers as €0 — captures both "
                     "conversion-rate and spend effects together. RPT: only buyers count "
                     "(zero-revenue rows stripped before analysis) — isolates the order-value "
-                    "effect alone. Both use the same fetched data; only the calculation differs."
+                    "effect alone, testing revenue per order with a buyer's orders grouped, "
+                    "so repeat orders don't count as independent. Both use the same fetched "
+                    "data; only the calculation differs."
                 ),
             )
             winsorize_continuous = st.checkbox(
@@ -1012,6 +1014,30 @@ def _fmt_money(x: float) -> str:
     return "Unbounded" if math.isinf(x) else f"€{x:,.0f}"
 
 
+# Risk flags the continuous block already explains in its own words.
+HANDLED_RISK_FLAGS = {"orders_not_clustered", "relative_interval_unbounded"}
+
+
+def _mean_comparison_caption(mc: dict) -> str:
+    """One line for the continuous result's MeanComparison (lognormal or ratio test)."""
+    if math.isinf(mc["ratio_ci_low"]) or math.isinf(mc["ratio_ci_high"]):
+        ratio_ci = "CI unbounded: the control's value is too imprecise to bound a ratio"
+    else:
+        ratio_ci = f"CI {mc['ratio_ci_low']:.3f} to {mc['ratio_ci_high']:.3f}"
+    level = f"{mc['confidence_level']:.0%}"
+    if mc.get("method") == "delta":
+        return (
+            f"Ratio of totals: {mc['variant']} vs {mc['control']}, revenue per order "
+            f"€{mc['mean_variant']:,.2f} vs €{mc['mean_control']:,.2f}, ratio "
+            f"{mc['ratio']:.3f} ({level} {ratio_ci}, Fieller). Orders grouped by buyer."
+        )
+    return (
+        f"Lognormal test of means: {mc['variant']} vs {mc['control']}, mean "
+        f"€{mc['mean_variant']:,.2f} vs €{mc['mean_control']:,.2f}, ratio "
+        f"{mc['ratio']:.3f} ({level} {ratio_ci}). Means estimated under the lognormal model."
+    )
+
+
 # Above this, a risk gets a warning instead of a success message.
 _RISK_WARNING_THRESHOLD = 0.20
 
@@ -1193,14 +1219,14 @@ def _render_stage_results():
             st.caption(cont["route_note"])
         mc = cont.get("mean_comparison")
         if mc:
-            st.caption(
-                f"Lognormal test of means: {mc['variant']} vs {mc['control']}, mean "
-                f"€{mc['mean_variant']:,.2f} vs €{mc['mean_control']:,.2f}, ratio "
-                f"{mc['ratio']:.3f} ({mc['confidence_level']:.0%} CI {mc['ratio_ci_low']:.3f} to "
-                f"{mc['ratio_ci_high']:.3f}). Means estimated under the lognormal model."
-            )
+            st.caption(_mean_comparison_caption(mc))
         if cont.get("heavy_tail_note"):
             st.warning(cont["heavy_tail_note"])
+        if cont.get("orders_note"):
+            st.warning(cont["orders_note"])
+        other_flags = [f for f in cont.get("risk_flags", []) if f not in HANDLED_RISK_FLAGS]
+        if other_flags:
+            st.caption(f"FOE risk flags: {', '.join(other_flags)}.")
         if cont.get("distribution_test_name") and cont.get("distribution_p_value") is not None:
             differ = "differ" if cont.get("distribution_is_significant") else "do not differ significantly"
             st.caption(
