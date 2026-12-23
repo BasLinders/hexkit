@@ -42,7 +42,7 @@ Legend: ✅ enginized · ⚠️ partially enginized · ❌ not enginized ·
 | `foe.srm` | Sample Ratio Mismatch (chi-squared) | ✅ SRM Check, Experiment Analysis |
 | `foe.behavioral` | Outliers, transforms, Welch's t-test | ✅ Behavioral Analysis |
 | `foe.interaction` | Test-vs-test interaction (GLM) | ✅ Interaction Analysis |
-| `foe.data` | BigQuery SQL building and querying | ✅ `utility/sql_builder.py`, `utility/bq_client.py` (with native fallback, see `USING_FOE_BACKEND`) |
+| `foe.data` | BigQuery SQL building and querying | ✅ `utility/sql_builder/`, `utility/bq_client.py` (with native fallback, see `USING_FOE_BACKEND`) |
 | `foe.forecasting` | Conversion/revenue forecasting (holidays, covariates) | ❌ Not used anywhere |
 | `foe.viz` | JSON-ready chart coordinates | ❌ Not used; every page builds its own charts |
 
@@ -317,7 +317,7 @@ The most fully enginized surface in Hexkit. Uses:
 - `foe.pretest.operations.PretestEngine`
 - `foe.pretest.forecasting.TrafficForecastingEngine` (seasonal traffic forecasting)
 
-### ✅ `utility/sql_builder.py`, `utility/bq_client.py` — BigQuery data layer
+### ✅ `utility/sql_builder/`, `utility/bq_client.py` — BigQuery data layer
 Uses `foe.data` (`foe.data.sql.experiments`, `DataEngine`) when available and
 falls back to Hexkit's own implementation otherwise. `USING_FOE_BACKEND` in
 each module reports which path is active.
