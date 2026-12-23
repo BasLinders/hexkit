@@ -102,6 +102,15 @@ _st.cache_data = lambda *a, **k: (a[0] if a and callable(a[0]) else (lambda f: f
 _st.cache_resource = _st.cache_data
 _st.__getattr__ = lambda name: _Recorder(f"st.{name}")
 sys.modules["streamlit"] = _st
+# `import streamlit.components.v1 as components` (pre-test analysis' copyable tables).
+_st.__path__ = []
+_components = types.ModuleType("streamlit.components")
+_components_v1 = types.ModuleType("streamlit.components.v1")
+_components_v1.html = _Recorder("components.html")
+_components.v1 = _components_v1
+_st.components = _components
+sys.modules["streamlit.components"] = _components
+sys.modules["streamlit.components.v1"] = _components_v1
 
 
 @pytest.fixture

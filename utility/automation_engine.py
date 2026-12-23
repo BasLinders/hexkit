@@ -688,11 +688,11 @@ def run_pretest_analysis_seasonal(
     average, so weekday/holiday patterns in the baseline period inform the
     projection rather than being averaged away.
 
-    pages/pre_test_analysis.py's seasonal mode uses the same FOE pair
+    The Pre-Test Analysis page's seasonal mode
+    (utility/pre_test_analysis_ui/seasonal.py) uses the same FOE pair
     (TrafficForecastingEngine + PretestEngine.calculate_mde_from_forecast), so
-    the two seasonal paths share one implementation. That page's own wrappers
-    aren't imported here because it calls st.set_page_config at module level,
-    which collides with automation.py's own call.
+    the two seasonal paths share one implementation. This engine calls FOE
+    directly rather than that module's Streamlit wrappers.
 
     daily_df needs a 'report_date' column (as produced by
     BaselineParams(output_shape="daily")) plus 'visitors' and `value_col`
@@ -754,7 +754,7 @@ def format_pretest_table(table: list[dict]) -> str:
     markdown tables, so a JSON blob just shows up as raw markup in the field.
 
     row['MDE'] is already a percentage (PretestEngine.relative_mde multiplies
-    by 100 internally, matching pre_test_analysis.py's own relative_mde_pct
+    by 100 internally, matching the Pre-Test Analysis page's relative_mde_pct
     convention) -- NOT a 0-1 fraction. Using Python's ':.2%' format spec here
     would multiply it by 100 a second time (12.42 -> "1242.29%" instead of
     "12.42%"), inflating every MDE in the table by exactly 100x before it

@@ -51,6 +51,7 @@ Legend: ✅ enginized · ⚠️ partially enginized · ❌ not enginized ·
 ## Detail per Hexkit surface
 
 ### ✅ `pages/pre_test_analysis.py` — Pre-test sample size, MDE & power
+The page's code lives in `utility/pre_test_analysis_ui/` (one module per part).
 Enginized, using public FOE API only:
 - MDE tables: `PretestEngine.calculate_mde_table` (binomial) and
   `calculate_mde_table_continuous` (with `variance_scaling`), including the
