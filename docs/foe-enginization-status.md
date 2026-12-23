@@ -103,6 +103,7 @@ computes expected counts for the chart and table. Parity with the previous
 native implementation was verified on 205 inputs.
 
 ### ✅ `pages/experiment_analysis.py` — Frequentist & Bayesian analysis
+The page's code lives in `utility/experiment_analysis_ui/` (one module per part).
 - **Bayesian path: enginized.** Uses `foe.bayesian.operations.BayesianEngine`
   (`run_probability_analysis`, `simulate_uplift_distributions`,
   `run_monetary_projection`) and `get_lift_prior`. Since FOE 3.3.0 every run
