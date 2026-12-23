@@ -10,6 +10,7 @@ business case takes its significance from the test of means only.
 import io
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import pages.user_level_analysis as ula
@@ -598,3 +599,112 @@ def test_visitors_are_counted_per_variant_including_zero_rows():
 def test_visitors_are_not_counted_when_a_variant_has_orders_only(b_values):
     df = make_df({"A": [20.0, 7.0], "B": b_values})
     assert ula.count_visitors_per_variant(df, KPI) is None
+
+
+# ---------------------------------------------------------------------------
+# Per transaction with a visitor id: orders grouped by buyer (FOE 3.7.0)
+# ---------------------------------------------------------------------------
+
+def repeat_orders_df(rng, buyers=200, mean_orders=2.5, lift=1.0):
+    """One row per order, with the buyer's id; a buyer's orders are related."""
+    rows = []
+    for label, factor in (("A", 1.0), ("B", lift)):
+        for i in range(buyers):
+            level = rng.lognormal(3.5, 0.8) * factor
+            for _ in range(1 + rng.poisson(mean_orders - 1)):
+                rows.append((label, f"{label}-{i}", level * rng.lognormal(0.0, 0.3)))
+    return pd.DataFrame(rows, columns=["experience_variant_label", ula.UNIT_COL, KPI])
+
+
+def test_per_transaction_with_visitor_id_groups_orders(st_log, business_case_spy):
+    rng = np.random.default_rng(71)
+    df = repeat_orders_df(rng)
+    render(df, HEURISTIC, include_business_case=True, test_duration_days=14,
+           visitor_counts={"A": 5000, "B": 5000})
+
+    text = st_log.texts()
+    assert "**Test Chosen:** Delta-method test of ratio of totals" in text
+    assert "Orders are grouped by buyer" in text
+    assert "Diagnostic tests (normality/Levene) skipped" in st_log.texts("info")
+    assert "Orders are taken as independent" not in st_log.texts("warning")
+    assert "Value per order against the control 'A' (ratio of totals" in text
+
+    stats = next(d for d in st_log.dataframes() if "Buyers" in d.columns)
+    assert list(stats.columns) == ["purchase revenue per order", "Standard error",
+                                   "Buyers", "Orders"]
+    assert set(stats["Buyers"]) == {200}
+
+    gs = business_case_spy[0]["group_stats"]
+    assert gs["A"]["count"] == (df["experience_variant_label"] == "A").sum()
+    assert "with orders grouped by buyer" in st_log.texts("caption")
+
+
+def test_per_transaction_with_visitor_id_replaces_the_gamma_route(st_log):
+    rng = np.random.default_rng(72)
+    render(repeat_orders_df(rng), GAMMA)
+    assert "**Test Chosen:** Delta-method test of ratio of totals" in st_log.texts()
+
+
+def test_per_transaction_ratio_names_the_higher_value_per_order(st_log):
+    rng = np.random.default_rng(73)
+    render(repeat_orders_df(rng, buyers=400, lift=1.5), HEURISTIC)
+    assert "purchase revenue per order of 'A' and 'B' differs significantly" in st_log.texts()
+    assert "**'B'** has the higher value per order" in st_log.texts()
+
+
+def test_per_transaction_ratio_with_few_buyers_is_provisional(st_log):
+    rng = np.random.default_rng(74)
+    render(repeat_orders_df(rng, buyers=20), HEURISTIC)
+    assert "a variant has only 20 buyers" in st_log.texts("warning")
+
+
+def test_per_transaction_without_visitor_id_shows_the_orders_warning(st_log):
+    rng = np.random.default_rng(75)
+    df = repeat_orders_df(rng).drop(columns=ula.UNIT_COL)
+    render(df, HEURISTIC)
+
+    warnings = st_log.texts("warning")
+    assert "Orders are taken as independent" in warnings
+    assert "Map the visitor id column" in warnings
+    assert "Delta-method" not in st_log.texts()
+
+
+def test_per_visitor_does_not_pass_the_visitor_id(st_log):
+    rng = np.random.default_rng(76)
+    df = make_df({"A": lognormal_per_visitor(rng, 3000, 3.0),
+                  "B": lognormal_per_visitor(rng, 3000, 3.0)})
+    df[ula.UNIT_COL] = [f"u{i}" for i in range(len(df))]
+    render(df, HEURISTIC, unit="per_visitor")
+    assert "Delta-method" not in st_log.texts()
+    assert "Orders are taken as independent" not in st_log.texts("warning")
+
+
+def test_missing_visitor_ids_stop_the_analysis(st_log):
+    rng = np.random.default_rng(77)
+    df = repeat_orders_df(rng)
+    df.loc[3, ula.UNIT_COL] = None
+    render(df, HEURISTIC)
+    errors = st_log.texts("error")
+    assert "The analysis could not be run" in errors
+    assert "without a unit id" in errors
+
+
+def test_visitors_are_counted_as_distinct_ids_when_the_file_has_them():
+    df = make_df({"A": [0, 20.0, 15.0, 0], "B": [0, 12.5, 0, 0]})
+    df[ula.UNIT_COL] = ["a1", "a2", "a2", "a3", "b1", "b2", "b3", "b4"]
+    assert ula.count_visitors_per_variant(df, KPI) == {"A": 3, "B": 4}
+
+
+@pytest.mark.parametrize("header", ["user_pseudo_id", "variant_user_pseudo_id", "Visitor ID"])
+def test_visitor_id_column_is_suggested(header):
+    from utility.column_mapping import suggest_mapping
+    mapping = suggest_mapping(["experience_variant_label", "purchase_revenue", header],
+                              ula.COLUMN_SPECS)
+    assert mapping[ula.UNIT_COL] == header
+
+
+def test_count_columns_are_not_taken_for_the_visitor_id():
+    from utility.column_mapping import suggest_mapping
+    mapping = suggest_mapping(["experience_variant_label", "purchase_revenue", "users",
+                               "visitors_count"], ula.COLUMN_SPECS)
+    assert mapping[ula.UNIT_COL] is None
