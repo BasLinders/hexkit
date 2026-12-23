@@ -9,7 +9,7 @@ Expected values come from scipy's chi-squared goodness-of-fit test.
 import pytest
 from scipy.stats import chisquare
 
-import pages.experiment_analysis as experiment_analysis
+from utility.experiment_analysis_ui import frequentist as experiment_analysis
 import pages.srm_calculator as srm_calculator
 
 
