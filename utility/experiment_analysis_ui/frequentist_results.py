@@ -8,6 +8,7 @@ import streamlit as st
 from foe.frequentist import FrequentistEngine
 from foe.frequentist import risk as foe_risk
 
+from utility import decision_risk_copy
 from utility.small_sample import BOSCHLOO_MAX_PER_ARM
 
 from .frequentist import _TAIL_TO_ALTERNATIVE, calculate_frequentist_statistics
@@ -26,6 +27,7 @@ def display_frequentist_summary(
     aovs=None,
     aov_cv=0.0,
     power=0.8,
+    planned_mde=None,
 ):
     if not results:
         st.error("Calculation results are missing, cannot display summary.")
@@ -55,7 +57,9 @@ def display_frequentist_summary(
 
         _render_verdict(results, i)
 
-        _render_decision_risk(results, i, prior, power)
+        _render_decision_risk(
+            results, i, prior, power, visitor_counts, conversion_counts, planned_mde,
+        )
 
         _render_business_case(
             results, i, visitor_counts, conversion_counts, test_duration, aovs, aov_cv,
@@ -177,7 +181,37 @@ def _render_verdict(results, i) -> None:
             st.info("There is no strong evidence of a difference, and the effect size remains uncertain.")
 
 
-def _render_decision_risk(results, i, prior, power) -> None:
+def _resolve_risk_power(results, i, planned_power, visitor_counts, conversion_counts, planned_mde):
+    """
+    The power the risks use: the power reached at the planned MDE with the
+    visitors collected, when an MDE was entered and it can be computed; the
+    entered planned power otherwise. Returns (power, mde_used). Never uses
+    the observed difference or the p-value.
+    """
+    if planned_mde is None:
+        return planned_power, None
+    reached = decision_risk_copy.power_at_planned_mde(
+        control_visitors=visitor_counts[0],
+        control_conversions=conversion_counts[0],
+        challenger_visitors=visitor_counts[i],
+        mde_relative=planned_mde,
+        alpha=results['sidak_alpha'],
+        alternative=_TAIL_TO_ALTERNATIVE[results['tail']],
+        reduction_factor=results['reduction_factor'],
+    )
+    if reached is None:
+        st.info(
+            "Couldn't compute the power reached at the planned MDE (for example, a control rate of 0% "
+            "or 100%), so the planned power you entered is used."
+        )
+        return planned_power, None
+    # FOE's risk formulas need power strictly between 0 and 1.
+    return min(max(reached, 1e-6), 1 - 1e-6), planned_mde
+
+
+def _render_decision_risk(
+    results, i, prior, planned_power, visitor_counts, conversion_counts, planned_mde=None,
+) -> None:
     """False Positive Risk for a significant result, False Negative Discovery Rate otherwise."""
     is_significant = results['is_significant']
     p_values = results['p_values']
@@ -187,6 +221,21 @@ def _render_decision_risk(results, i, prior, power) -> None:
     challenger_index_in_lists = i - 1
 
     st.write("#### False Positive / Negative Risk")
+    if insufficient_data[challenger_index_in_lists]:
+        st.info(
+            "Not enough data to estimate the False Positive / Negative Risk: "
+            f"the difference between {alphabet[i]} and {alphabet[0]} has no measurable variance "
+            "(for example, 0 conversions in both variants)."
+        )
+        return
+
+    power, mde_used = _resolve_risk_power(
+        results, i, planned_power, visitor_counts, conversion_counts, planned_mde,
+    )
+    if mde_used is not None:
+        shortfall = decision_risk_copy.power_shortfall_warning(planned_power, power, mde_used)
+        if shortfall:
+            st.warning(shortfall)
     assumptions = f" (prior {prior:.0%}, power {power:.0%})"
     fpr_alpha = results['sidak_alpha']
 
@@ -195,33 +244,24 @@ def _render_decision_risk(results, i, prior, power) -> None:
         fpr_help = "Probability this apparent improvement is a false positive, given your prior and power" + assumptions + "."
         fpr_warning_suffix = "Consider replication before acting."
         fndr_label = "False Negative Discovery Rate"
-        fndr_help = "Probability a real improvement was missed, given your prior and power" + assumptions + "."
+        fndr_missed = "a real improvement was missed"
         fndr_warning_suffix = "Power may be insufficient to detect a real improvement."
-        fndr_success = "False Negative Risk is low: If a real improvement exists, this test was likely sensitive enough to find it."
     elif tail == 'Less':
         fpr_label = "False Positive Risk (Harm Detection)"
         fpr_help = "Probability this apparent harm is a false positive, given your prior and power" + assumptions + "."
         fpr_warning_suffix = "Review before concluding the variant is worse."
         fndr_label = "False Negative Discovery Rate (Missed Harm)"
-        fndr_help = "Probability real harm was missed, given your prior and power" + assumptions + "."
+        fndr_missed = "real harm was missed"
         fndr_warning_suffix = "Power may be insufficient to detect real harm."
-        fndr_success = "False Negative Risk is low: If the variant truly underperforms, this test was likely sensitive enough to detect it."
     else:
         fpr_label = "False Positive Risk"
         fpr_help = "Probability this detected difference (in either direction) is a false positive, given your prior and power" + assumptions + "."
         fpr_warning_suffix = "Direction is uncertain: Treat with caution before acting."
         fndr_label = "False Negative Discovery Rate"
-        fndr_help = "Probability a real difference in either direction was missed, given your prior and power" + assumptions + "."
+        fndr_missed = "a real difference in either direction was missed"
         fndr_warning_suffix = "Power may be insufficient to detect a real difference in either direction."
-        fndr_success = "False Negative Risk is low: If a real difference exists in either direction, this test was likely sensitive enough to find it."
 
-    if insufficient_data[challenger_index_in_lists]:
-        st.info(
-            "Not enough data to estimate the False Positive / Negative Risk: "
-            f"the difference between {alphabet[i]} and {alphabet[0]} has no measurable variance "
-            "(for example, 0 conversions in both variants)."
-        )
-    elif is_significant[challenger_index_in_lists]:
+    if is_significant[challenger_index_in_lists]:
         # Significance comes from run_synthesis (p < alpha), the same rule
         # foe_risk.assess_risk uses.
         fpr = foe_risk.false_positive_risk(alpha=fpr_alpha, power=power, prior=prior)
@@ -255,11 +295,20 @@ def _render_decision_risk(results, i, prior, power) -> None:
             st.success(f"False Positive Risk at the observed p-value is low at {fpr_at_p:.1%}.")
     else:
         fndr = foe_risk.false_negative_discovery_rate(alpha=fpr_alpha, power=power, prior=prior)
-        st.metric(label=fndr_label, value=f"{fndr:.1%}", help=fndr_help)
+        st.metric(
+            label=fndr_label,
+            value=f"{fndr:.1%}",
+            help=decision_risk_copy.fndr_help(prior, power, fndr_missed),
+        )
         if fndr > 0.20:
             st.warning(f"With a {prior:.0%} prior and {power:.0%} power, there's a {fndr:.1%} chance a real effect was missed. {fndr_warning_suffix}")
         else:
-            st.success(fndr_success)
+            st.info(decision_risk_copy.fndr_low_message(prior, power))
+
+    st.caption(
+        decision_risk_copy.power_basis_note(power, planned_power, mde_used)
+        + " " + decision_risk_copy.MDE_ASSUMPTION_NOTE
+    )
 
 
 def _render_business_case(results, i, visitor_counts, conversion_counts, test_duration, aovs, aov_cv) -> None:
@@ -391,6 +440,7 @@ def render_frequentist_analysis():
         custom_prior,
         aovs,
         desired_power,
+        planned_mde,
     ) = get_frequentist_inputs()
     st.write("---")
     st.session_state.tail = st.radio(
@@ -447,6 +497,7 @@ def render_frequentist_analysis():
                 aovs=aovs,
                 aov_cv=st.session_state.get("aov_cv", 0.0),
                 power=desired_power / 100,
+                planned_mde=planned_mde,
             )
 
     except Exception as e:

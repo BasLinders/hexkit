@@ -26,6 +26,7 @@ from foe.bayesian import BayesianEngine
 from foe.continuous import ContinuousMetricEngine
 from foe.pretest import PretestEngine
 
+from utility.decision_risk_copy import power_at_planned_mde
 from utility.continuous_notes import (
     RATIO_TEST,
     heavy_tail_note,
@@ -176,18 +177,28 @@ def assess_decision_risk(
     alpha: float,
     power: float,
     prior: float,
+    planned_power: Optional[float] = None,
+    mde_relative: Optional[float] = None,
 ) -> Optional[dict]:
     """
     FOE false-positive / false-negative risk for one comparison, as a plain
     dict (stored in session state and sent to the AI step). None when the
     p-value is not usable (e.g. nan from a degenerate fit), so the UI can
     show "insufficient data" instead.
+
+    `power` is what the risks use: the power reached at the planned MDE
+    when `mde_relative` is given, else the entered planned power. The dict
+    also carries "planned_power" and "mde_relative" (None when no MDE was
+    used) so the UI and the AI step can say which power the numbers rest on.
     """
     if p_value is None or not math.isfinite(p_value):
         return None
-    return foe_risk.assess_risk(
+    risk = foe_risk.assess_risk(
         p_value=p_value, alternative=alternative, alpha=alpha, power=power, prior=prior,
     ).model_dump(mode="json")
+    risk["planned_power"] = power if planned_power is None else planned_power
+    risk["mde_relative"] = mde_relative
+    return risk
 
 
 def run_frequentist_analysis(
@@ -200,8 +211,16 @@ def run_frequentist_analysis(
     aov_cv: float = 0.0,
     power: float = 0.80,
     prior: float = foe_risk.DEFAULT_PRIOR,
+    planned_mde: Optional[float] = None,
 ) -> dict:
-    """Runs the FOE FrequentistEngine (z-test) on a single control/variation pair."""
+    """
+    Runs the FOE FrequentistEngine (z-test) on a single control/variation pair.
+
+    `power` is the planned power. With a `planned_mde` (relative, fixed before
+    the test), the risks use the power reached at that MDE with the visitors
+    collected instead: computed from the sample sizes and the control rate
+    only, never from the observed difference or the p-value.
+    """
     alternative = _TAIL_MAP[tail]
     alpha = 1.0 - confidence_level
 
@@ -241,10 +260,33 @@ def run_frequentist_analysis(
 
     # Zero variance in the difference (e.g. 0 conversions in both arms): the
     # data carry no information about the effect, so no risk is reported.
+    reached_power = (
+        power_at_planned_mde(
+            control_visitors=control.visitors,
+            control_conversions=control.conversions,
+            challenger_visitors=variation.visitors,
+            mde_relative=planned_mde,
+            alpha=alpha,
+            alternative=alternative,
+        )
+        if planned_mde else None
+    )
+    risk_power, risk_mde = (
+        # FOE's risk formulas need power strictly between 0 and 1.
+        (min(max(reached_power, 1e-6), 1 - 1e-6), planned_mde)
+        if reached_power is not None else (power, None)
+    )
     decision_risk = (
         None if se_ctrl == 0 and se_var == 0
-        else assess_decision_risk(result.p_value, alternative, alpha, power, prior)
+        else assess_decision_risk(
+            result.p_value, alternative, alpha, risk_power, prior,
+            planned_power=power, mde_relative=risk_mde,
+        )
     )
+    if decision_risk and planned_mde and risk_mde is None:
+        # An MDE was entered but power at it couldn't be computed (e.g. a
+        # control rate of 0% or 100%): the planned power is used instead.
+        decision_risk["mde_unavailable"] = True
 
     return {
         "method": "frequentist",

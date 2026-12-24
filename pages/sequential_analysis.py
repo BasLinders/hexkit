@@ -606,9 +606,12 @@ def analysis_section(df, params):
                 delta_color="normal",
             )
             pm_col3.metric(
-                "Est. False Negative Risk",
+                "Est. Type II error (β)",
                 f"{latest_beta_est:.0%}",
-                help="1 − estimated power at the current sample size.",
+                help="1 − estimated power at the current sample size: the chance of missing a real "
+                     "effect the size of the MDE. Not the same as the False Negative Discovery Rate "
+                     "on the Experiment Analysis page, which is the chance a flat result hides a "
+                     "real effect.",
             )
             st.caption(
                 "⚠️ Fixed-horizon approximation — mSPRT power is structurally lower. "

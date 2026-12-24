@@ -54,6 +54,8 @@ class _Significance:
     tail: str
     # Only set when the risk inputs are shown (Frequentist or Continuous).
     planned_power_pct: Optional[int] = None
+    # Relative planned MDE as a fraction; None when not entered.
+    planned_mde: Optional[float] = None
     sensitivity_mode: Optional[str] = None
     custom_prior: Optional[float] = None
 
@@ -291,6 +293,7 @@ def _run_analyses(
             aov_cv=aov_cv,
             power=planned_power,
             prior=risk_prior,
+            planned_mde=significance.planned_mde,
         )
     if use.bayesian:
         results["bayesian"] = run_bayesian_analysis(
@@ -445,7 +448,8 @@ def _render_risk_inputs(use: _Methods, settings: _Significance) -> None:
     st.caption(
         "Turns the p-value into the chance a winner is a false positive (or a flat result "
         "missed a real effect), using the power the test was planned for and how often "
-        "tests like this have a real effect."
+        "tests like this have a real effect. Both assume any real effect is the size the "
+        "test was planned for; real effects are often smaller, which makes both risks higher."
     )
     rk1, rk2 = st.columns(2)
     with rk1:
@@ -473,6 +477,8 @@ def _render_risk_inputs(use: _Methods, settings: _Significance) -> None:
             key="auto_sensitivity_mode",
             help="How often tests like this one have a real effect. Across the industry roughly "
                  "10-30% of tests have a real positive effect, so Skeptical (10%) is the default. "
+                 "It is conservative for the False Positive Risk, but makes the False Negative "
+                 "Discovery Rate look low: when few tests have a real effect, few can be missed. "
                  "Use your historical win rate if you track it.",
         )
         if settings.sensitivity_mode == "custom":
@@ -481,6 +487,17 @@ def _render_risk_inputs(use: _Methods, settings: _Significance) -> None:
                 min_value=1, max_value=99, step=1, value=20,
                 key="auto_custom_prior_pct",
             ) / 100
+    if use.frequentist:
+        mde_pct = st.number_input(
+            "Optional: planned relative MDE (%)",
+            min_value=0.0, max_value=500.0, value=0.0, step=0.5,
+            key="auto_planned_mde_pct",
+            help="The relative lift the test was sized to detect, fixed before the test (e.g. 5 for "
+                 "a 5% relative lift). Never the lift you observed. When set, the Frequentist risks "
+                 "use the power the test actually reached at this MDE with the visitors collected, "
+                 "instead of the planned power. Leave at 0 to skip.",
+        )
+        settings.planned_mde = mde_pct / 100 if mde_pct > 0 else None
 
 
 def _render_continuous_settings() -> _ContinuousSettings:

@@ -76,12 +76,20 @@ methods disagree noticeably, say so and explain which number you'd trust
 more and why, rather than silently picking one.
 
 When the data includes "decision_risk" (per method), use it to judge how
-confident to be. "power" is the power the test was planned for and "prior" the
-assumed share of tests with a real effect. For a significant result,
+confident to be. "prior" is the assumed share of tests with a real effect.
+"power" is the power the risks use: when "mde_relative" is set, it is the power
+the test actually reached at that planned effect size with the visitors
+collected; otherwise it is the planned power as entered, not checked against
+the sample ("planned_power" is always the entered value). If "power" is well
+below "planned_power", say the test is underpowered. For a significant result,
 "fpr_at_p" is the chance it is a false positive given its actual p-value: lead
 with that, not with "fpr", which is the same for every significant result at
 these settings. For a non-significant result, "fndr" is the chance a real
-effect was missed.
+effect was missed, but it does not use the test's data and a low prior alone
+makes it low: never present a low "fndr" as proof the test was sensitive
+enough. Judge sensitivity from "power" instead. Both risks assume any real
+effect is the planned size; real effects are often smaller, so treat them as
+best cases.
 
 Make sure that you structure your answer thorougly by KPI. Each KPI should have a headline like this before summarizing the results:
 KPI: [KPI] ([test type], [Percentage] Confidence, [Percentage] Power)

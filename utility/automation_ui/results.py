@@ -5,6 +5,8 @@ import math
 import pandas as pd
 import streamlit as st
 
+from utility import decision_risk_copy
+
 from utility.automation_engine import (
     MONETARY_METHOD_NOTES,
     MONETARY_METHOD_GUIDANCE,
@@ -50,7 +52,8 @@ def _render_decision_risk(result: dict):
     Experiment Analysis page: FPR (+ FPR at the observed p-value) for a
     significant result, FNDR otherwise. The warning is based on the FPR at
     the observed p-value, since the standard FPR is the same for every
-    significant result at a given prior and power.
+    significant result at a given prior and power. A low FNDR gets a neutral
+    note, not a success message: it mostly reflects a low prior.
     """
     risk = result.get("decision_risk")
     if not risk:
@@ -60,7 +63,20 @@ def _render_decision_risk(result: dict):
         )
         return
 
-    assumptions = f"prior {risk['prior']:.0%}, power {risk['power']:.0%}"
+    power = risk["power"]
+    planned_power = risk.get("planned_power", power)
+    mde = risk.get("mde_relative")
+    if mde is not None:
+        shortfall = decision_risk_copy.power_shortfall_warning(planned_power, power, mde)
+        if shortfall:
+            st.warning(shortfall)
+    elif risk.get("mde_unavailable"):
+        st.info(
+            "Couldn't compute the power reached at the planned MDE (for example, a control rate of 0% "
+            "or 100%), so the planned power is used."
+        )
+
+    assumptions = f"prior {risk['prior']:.0%}, power {power:.0%}"
     if result["is_significant"]:
         fpr_at_p = risk.get("fpr_at_p")
         c1, c2 = st.columns(2)
@@ -70,34 +86,42 @@ def _render_decision_risk(result: dict):
             help=f"Chance a significant result is a false positive, given your {assumptions}. "
                  "The same for every significant result at these settings.",
         )
-        if fpr_at_p is None:
-            return
-        c2.metric(
-            "False Positive Risk at observed p-value",
-            f"{fpr_at_p:.1%}",
-            help=f"Same {assumptions}, but uses this test's exact p-value, so it weighs how strong the evidence is.",
-        )
-        if fpr_at_p > _RISK_WARNING_THRESHOLD:
-            st.warning(
-                f"With a {risk['prior']:.0%} prior and {risk['power']:.0%} power, there's a {fpr_at_p:.1%} "
-                "chance this result is a false positive, given its p-value. Consider replication before acting."
+        if fpr_at_p is not None:
+            c2.metric(
+                "False Positive Risk at observed p-value",
+                f"{fpr_at_p:.1%}",
+                help=f"Same {assumptions}, but uses this test's exact p-value, so it weighs how strong the evidence is.",
             )
-        else:
-            st.success(f"False Positive Risk at the observed p-value is low at {fpr_at_p:.1%}.")
+            if fpr_at_p > _RISK_WARNING_THRESHOLD:
+                st.warning(
+                    f"With a {risk['prior']:.0%} prior and {power:.0%} power, there's a {fpr_at_p:.1%} "
+                    "chance this result is a false positive, given its p-value. Consider replication before acting."
+                )
+            else:
+                st.success(f"False Positive Risk at the observed p-value is low at {fpr_at_p:.1%}.")
     else:
         fndr = risk["fndr"]
         st.metric(
             "False Negative Discovery Rate",
             f"{fndr:.1%}",
-            help=f"Chance a real effect was missed, given your {assumptions}.",
+            help=decision_risk_copy.fndr_help(risk["prior"], power),
         )
         if fndr > _RISK_WARNING_THRESHOLD:
             st.warning(
-                f"With a {risk['prior']:.0%} prior and {risk['power']:.0%} power, there's a {fndr:.1%} "
+                f"With a {risk['prior']:.0%} prior and {power:.0%} power, there's a {fndr:.1%} "
                 "chance a real effect was missed. Power may be insufficient."
             )
         else:
-            st.success("False Negative Risk is low: if a real effect exists, this test was likely sensitive enough to find it.")
+            st.info(decision_risk_copy.fndr_low_message(risk["prior"], power))
+
+    st.caption(
+        decision_risk_copy.power_basis_note(
+            power, planned_power, mde,
+            # The power check at a planned MDE exists for conversion rates only.
+            can_check=result.get("method") == "frequentist",
+        )
+        + " " + decision_risk_copy.MDE_ASSUMPTION_NOTE
+    )
 
 
 def _render_two_part(tp: dict | None) -> None:

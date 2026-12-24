@@ -21,6 +21,7 @@ def initialize_session_state():
     st.session_state.setdefault("aov_cv", 0.5)
     st.session_state.setdefault("confidence_level", 95)
     st.session_state.setdefault("desired_power", 80)
+    st.session_state.setdefault("planned_mde_pct", 0.0)
     st.session_state.setdefault("test_duration", 7)
     st.session_state.setdefault("tail", "Greater")
     st.session_state.setdefault("probability_winner", 80.0)
@@ -251,6 +252,15 @@ def get_frequentist_inputs():
              "(the minimum detectable effect). At 80%, a real effect of that size is missed 1 in 5 times. "
              "Enter it in %, usually 80. Used for the False Positive / Negative Risk below."
     )
+    st.session_state.planned_mde_pct = st.number_input(
+        "Optional: in %, what relative minimum detectable effect (MDE) was the test planned for?",
+        min_value=0.0, max_value=500.0, step=0.5,
+        value=float(st.session_state.get("planned_mde_pct", 0.0)),
+        help="The relative lift the test was sized to detect, fixed before the test (e.g. 5 for a 5% "
+             "relative lift). Never the lift you observed. When set, the power the test actually "
+             "reached at this MDE is computed from the visitors collected and the control rate, and "
+             "used for the False Positive / Negative Risk instead of the power above. Leave at 0 to skip."
+    )
     sensitivity_mode, custom_prior = _render_risk_prior()
     st.session_state.test_duration = st.number_input(
         "How many days has this test been running?",
@@ -274,6 +284,7 @@ def get_frequentist_inputs():
         custom_prior,
         st.session_state.aovs,
         st.session_state.desired_power,
+        st.session_state.planned_mde_pct / 100 if st.session_state.planned_mde_pct > 0 else None,
     )
 
 
@@ -294,12 +305,22 @@ def _render_risk_prior() -> tuple[str, Optional[float]]:
 
         The prior is how often tests like this one have a real effect:
         - **Skeptical** (10%, default): most experiments don't move the needle. Across the industry, roughly 10-30% of tests have a real positive effect.
+          Conservative for the False Positive Risk, but it makes the False Negative Discovery Rate look low: when few tests have a real effect, few can be missed.
         - **Neutral** (50%): no expectation either way. Makes the False Positive Risk look better than it usually is.
         - **Optimistic** (90%): strong belief the variant has a real effect.
         - **Historical win rate**: the share of your own past tests that produced a real winner. The most honest choice if you track it.
 
         For significant results, a second metric shows the **False Positive Risk at the observed p-value**. The first metric treats every
         p-value below alpha the same; this one weighs how strong the evidence actually is, so p = 0.049 carries a much higher risk than p = 0.001.
+
+        For a **Less** test, the prior is the share of tests that cause real harm, not real improvement.
+
+        The False Negative Discovery Rate does not use the test's data at all: every non-significant result at the same
+        settings gets the same number.
+
+        Both risks assume any real effect is exactly the size the test was planned for (the MDE). Real effects are often
+        smaller, which makes both risks higher than shown. The planned power you enter is taken at face value unless you
+        also enter the planned MDE: then the power actually reached with the collected visitors is used instead.
         """)
 
     prior_labels = {
@@ -312,8 +333,9 @@ def _render_risk_prior() -> tuple[str, Optional[float]]:
         index=list(prior_labels).index(foe_risk.DEFAULT_SENSITIVITY_MODE),
         format_func=lambda mode: prior_labels[mode],
         key="f_sensitivity_mode",
-        help="How often tests like this one have a real effect. Skeptical (10%) is the safe default; "
-             "use your historical win rate if you know it."
+        help="How often tests like this one have a real effect. Skeptical (10%) is the safe default for the "
+             "False Positive Risk, but it makes the False Negative Discovery Rate look low. "
+             "Use your historical win rate if you know it."
     )
     custom_prior = None
     if sensitivity_mode == "custom":
