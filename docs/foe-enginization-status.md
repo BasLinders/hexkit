@@ -196,6 +196,7 @@ Since FOE 3.3.0 Boschloo's `ci_diff` is an exact unconditional score interval
 (`ci_method` `"exact_unconditional_score"`), not Newcombe's.
 
 ### ✅ `pages/user_level_analysis.py` — Revenue / per-user metrics
+The page's code lives in `utility/user_level_analysis_ui/` (one module per part).
 Enginized. The page builds a `ContinuousMetricConfig` and calls
 `ContinuousMetricEngine.run_comparison_suite`, which validates the data and
 chooses and runs the test:

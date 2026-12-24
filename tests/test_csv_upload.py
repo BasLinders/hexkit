@@ -4,15 +4,15 @@ import io
 import pandas as pd
 import pytest
 
-import pages.user_level_analysis as ula
 from utility.csv_upload import EMPTY_FILE_MESSAGE, NO_ROWS_MESSAGE, read_uploaded_csv
+from utility.user_level_analysis_ui import data
 
 
 def sniffing_reader(f):
     return pd.read_csv(f, sep=None, engine="python", encoding="utf-8-sig")
 
 
-READERS = [sniffing_reader, ula._read_csv_cached]
+READERS = [sniffing_reader, data.read_csv_cached]
 
 
 @pytest.mark.parametrize("reader", READERS)

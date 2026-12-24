@@ -9,6 +9,7 @@ from foe.frequentist import FrequentistEngine
 from foe.frequentist import risk as foe_risk
 
 from utility import decision_risk_copy
+from utility.formatting import fmt_money
 from utility.small_sample import BOSCHLOO_MAX_PER_ARM
 
 from .frequentist import _TAIL_TO_ALTERNATIVE, calculate_frequentist_statistics
@@ -370,17 +371,14 @@ def _render_business_case(results, i, visitor_counts, conversion_counts, test_du
             se_aov_chal=se_aov_chal,
         )
 
-        def _fmt_money(x):
-            return "Unbounded" if math.isinf(x) else f"€{x:,.0f}"
-
         bc_col1, bc_col2 = st.columns(2)
         bc_col1.metric(
             f"Projected Impact ({monetary['projection_period']}d)",
-            _fmt_money(monetary["point_estimate"]),
+            fmt_money(monetary["point_estimate"]),
         )
         bc_col2.metric(
             "Confidence Range",
-            f"{_fmt_money(monetary['ci_low'])} to {_fmt_money(monetary['ci_high'])}",
+            f"{fmt_money(monetary['ci_low'])} to {fmt_money(monetary['ci_high'])}",
         )
         if aov_ctrl != aov_chal:
             st.caption(

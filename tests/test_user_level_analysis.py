@@ -1,5 +1,5 @@
 """
-pages/user_level_analysis.py against FOE's continuous routes (FOE PRs #48, #49).
+The User Level Analysis page (utility/user_level_analysis_ui/) against FOE's continuous routes (FOE PRs #48, #49).
 
 The scenarios mirror FOE's tests/test_continuous.py, but assert on what the
 page shows and passes on: the test of means is the main result, the
@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import pages.user_level_analysis as ula
 from conftest import gamma_with_mean, make_df, per_visitor
 from foe.continuous import ContinuousMetricEngine
 from foe.core.models import (
@@ -21,6 +20,7 @@ from foe.core.models import (
     ContinuousMetricConfig,
     PairwiseComparisonResult,
 )
+from utility.user_level_analysis_ui import charts, data, result_tables, stat_tests
 
 KPI = "purchase_revenue"
 GAMMA = "Gamma GLM"
@@ -43,7 +43,7 @@ def business_case_spy(monkeypatch):
 
 
 def render(df, approach, unit="per_transaction", control="A", **kwargs):
-    ula.perform_stat_tests_and_conclusions(
+    stat_tests.perform_stat_tests_and_conclusions(
         df, KPI, approach, unit=unit, control_label=control, **kwargs
     )
 
@@ -321,7 +321,7 @@ def test_heuristic_normal_three_groups_tukey_table_keeps_ci(st_log):
 # ---------------------------------------------------------------------------
 
 def test_heuristic_is_the_first_approach_and_gamma_has_no_revenue_claim():
-    assert list(ula.APPROACHES) == [HEURISTIC, GAMMA]
+    assert list(stat_tests.APPROACHES) == [HEURISTIC, GAMMA]
     assert GAMMA == "Gamma GLM"
 
 
@@ -415,7 +415,7 @@ def _pair(a, b, sig, mean_diff=None, ci=(None, None), stat="t"):
 
 
 def test_posthoc_table_mean_diff_without_ci():
-    table = ula._posthoc_table([_pair("B", "A", True, mean_diff=3.5), _pair("C", "A", False, mean_diff=-1.0)])
+    table = result_tables.posthoc_table([_pair("B", "A", True, mean_diff=3.5), _pair("C", "A", False, mean_diff=-1.0)])
     assert list(table["Mean diff (X − Y)"]) == [3.5, -1.0]
     assert "CI low" not in table.columns
 
@@ -426,11 +426,11 @@ def test_posthoc_table_mean_diff_without_ci():
     ("LR", "pairwise Likelihood Ratio Test"),
 ])
 def test_posthoc_method_by_statistic_name(stat, expected):
-    assert ula._posthoc_method(stat).startswith("a " + expected)
+    assert result_tables.posthoc_method(stat).startswith("a " + expected)
 
 
 def test_posthoc_table_without_mean_diff_has_no_diff_columns():
-    table = ula._posthoc_table([_pair("B", "A", True, stat="LR")])
+    table = result_tables.posthoc_table([_pair("B", "A", True, stat="LR")])
     assert "Mean diff (X − Y)" not in table.columns
     assert "Statistic (LR)" in table.columns
 
@@ -445,18 +445,18 @@ class _Result:
 @pytest.mark.parametrize("means_sig", [True, False])
 def test_significance_vs_control_two_variants_uses_the_test_of_means(means_sig):
     result = _Result(means_sig, distribution_is_significant=not means_sig)
-    assert ula._significance_vs_control(result, "A", ["A", "B"]) == {"B": means_sig}
+    assert result_tables.significance_vs_control(result, "A", ["A", "B"]) == {"B": means_sig}
 
 
 def test_significance_vs_control_three_variants_uses_posthoc_per_variant():
     result = _Result(True, True, posthoc=[_pair("B", "A", False), _pair("C", "A", True),
                                           _pair("C", "B", True)])
-    assert ula._significance_vs_control(result, "A", ["A", "B", "C"]) == {"B": False, "C": True}
+    assert result_tables.significance_vs_control(result, "A", ["A", "B", "C"]) == {"B": False, "C": True}
 
 
 def test_distribution_only_result_has_no_business_case_significance():
     result = _Result(False, True, posthoc=None)
-    assert ula._significance_vs_control(result, "A", ["A", "B", "C"]) == {}
+    assert result_tables.significance_vs_control(result, "A", ["A", "B", "C"]) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -468,8 +468,8 @@ def test_decimal_comma_csv_keeps_every_row_and_zero_fills_blanks():
         "experience_variant_label,purchase_revenue,total_item_quantity\n"
         'B,"1793,89",11\nA,"999,99",2\nB,1079,2\nA,"5,99",1\nB,,\nA,,\nB,,\n'
     ).encode()
-    raw = ula._read_csv_cached(io.BytesIO(csv))
-    df, errors, notes = ula.preprocess_data(raw.copy())
+    raw = data.read_csv_cached(io.BytesIO(csv))
+    df, errors, notes = data.preprocess_data(raw.copy())
 
     assert errors == []
     assert len(df) == 7
@@ -529,7 +529,7 @@ def test_two_part_spend_not_computable_says_could_not_be_tested(st_log):
             spend_means={"B": 50.0},
         )
 
-    ula._render_two_part(_Stub())
+    result_tables.render_two_part(_Stub())
     table = st_log.dataframes()[0].set_index("Part")
     assert table.loc["Spend per buyer", "p-value"] == "could not be tested"
     assert table.loc["Spend per buyer", "Statistic"] == "—"
@@ -543,7 +543,7 @@ def test_two_part_spend_not_computable_says_could_not_be_tested(st_log):
 def test_log_qq_points_follow_the_line_on_lognormal_data():
     rng = np.random.default_rng(40)
     df = make_df({"A": rng.lognormal(3.0, 0.8, 500), "B": rng.lognormal(3.4, 1.2, 300)})
-    points = ula._log_qq_points(df, KPI)
+    points = charts.log_qq_points(df, KPI)
 
     assert set(points) == {"A", "B"}
     for theoretical, sample in points.values():
@@ -554,25 +554,25 @@ def test_log_qq_points_follow_the_line_on_lognormal_data():
 def test_log_qq_points_show_a_heavier_tail_above_the_line():
     rng = np.random.default_rng(41)
     pareto = (rng.pareto(1.5, 2000) + 1) * 20  # power-law tail: heavier than lognormal
-    theoretical, sample = ula._log_qq_points(make_df({"A": pareto}), KPI)["A"]
+    theoretical, sample = charts.log_qq_points(make_df({"A": pareto}), KPI)["A"]
     assert sample[-1] > theoretical[-1]
 
 
 def test_log_qq_points_skip_zeros_small_variants_and_negative_kpis():
     rng = np.random.default_rng(42)
     with_zeros = np.concatenate([np.zeros(900), rng.lognormal(3.0, 0.8, 100)])
-    points = ula._log_qq_points(make_df({"A": with_zeros, "B": rng.lognormal(3.0, 0.8, 5)}), KPI)
+    points = charts.log_qq_points(make_df({"A": with_zeros, "B": rng.lognormal(3.0, 0.8, 5)}), KPI)
     assert set(points) == {"A"}
     assert len(points["A"][1]) == 100  # zeros left out
 
-    assert ula._log_qq_points(make_df({"A": [-5.0, 1.0, 2.0] * 10, "B": [3.0, 4.0] * 10}), KPI) == {}
+    assert charts.log_qq_points(make_df({"A": [-5.0, 1.0, 2.0] * 10, "B": [3.0, 4.0] * 10}), KPI) == {}
 
 
 def test_log_qq_points_thin_large_variants_but_keep_the_extremes():
     rng = np.random.default_rng(43)
     values = rng.lognormal(3.0, 0.8, 50_000)
-    theoretical, sample = ula._log_qq_points(make_df({"A": values}), KPI)["A"]
-    assert len(sample) == ula.LOG_QQ_MAX_POINTS
+    theoretical, sample = charts.log_qq_points(make_df({"A": values}), KPI)["A"]
+    assert len(sample) == charts.LOG_QQ_MAX_POINTS
     logs = np.log(values)
     assert sample[-1] == pytest.approx((logs.max() - logs.mean()) / logs.std(ddof=1))
     assert sample[0] == pytest.approx((logs.min() - logs.mean()) / logs.std(ddof=1))
@@ -580,7 +580,7 @@ def test_log_qq_points_thin_large_variants_but_keep_the_extremes():
 
 def test_render_log_qq_draws_and_explains(st_log):
     rng = np.random.default_rng(44)
-    ula._render_log_qq(ula._log_qq_points(make_df({"A": rng.lognormal(3, 0.8, 200)}), KPI))
+    charts.render_log_qq(charts.log_qq_points(make_df({"A": rng.lognormal(3, 0.8, 200)}), KPI))
     assert any(c.method == "pyplot" for c in st_log)
     assert "can use the lognormal test of means" in st_log.texts("caption")
 
@@ -592,13 +592,13 @@ def test_render_log_qq_draws_and_explains(st_log):
 def test_visitors_are_counted_per_variant_including_zero_rows():
     df = make_df({"B": [0, 0, 12.5], "A": [0, 20.0, 0, 0, 7.0]})
     df["experience_variant_label"] = df["experience_variant_label"].astype("category")
-    assert ula.count_visitors_per_variant(df, KPI) == {"A": 5, "B": 3}
+    assert data.count_visitors_per_variant(df, KPI) == {"A": 5, "B": 3}
 
 
 @pytest.mark.parametrize("b_values", [[12.5, 8.0], [0, 12.5]])
 def test_visitors_are_not_counted_when_a_variant_has_orders_only(b_values):
     df = make_df({"A": [20.0, 7.0], "B": b_values})
-    assert ula.count_visitors_per_variant(df, KPI) is None
+    assert data.count_visitors_per_variant(df, KPI) is None
 
 
 # ---------------------------------------------------------------------------
@@ -613,7 +613,7 @@ def repeat_orders_df(rng, buyers=200, mean_orders=2.5, lift=1.0):
             level = rng.lognormal(3.5, 0.8) * factor
             for _ in range(1 + rng.poisson(mean_orders - 1)):
                 rows.append((label, f"{label}-{i}", level * rng.lognormal(0.0, 0.3)))
-    return pd.DataFrame(rows, columns=["experience_variant_label", ula.UNIT_COL, KPI])
+    return pd.DataFrame(rows, columns=["experience_variant_label", data.UNIT_COL, KPI])
 
 
 def test_per_transaction_with_visitor_id_groups_orders(st_log, business_case_spy):
@@ -660,7 +660,7 @@ def test_per_transaction_ratio_with_few_buyers_is_provisional(st_log):
 
 def test_per_transaction_without_visitor_id_shows_the_orders_warning(st_log):
     rng = np.random.default_rng(75)
-    df = repeat_orders_df(rng).drop(columns=ula.UNIT_COL)
+    df = repeat_orders_df(rng).drop(columns=data.UNIT_COL)
     render(df, HEURISTIC)
 
     warnings = st_log.texts("warning")
@@ -673,7 +673,7 @@ def test_per_visitor_does_not_pass_the_visitor_id(st_log):
     rng = np.random.default_rng(76)
     df = make_df({"A": lognormal_per_visitor(rng, 3000, 3.0),
                   "B": lognormal_per_visitor(rng, 3000, 3.0)})
-    df[ula.UNIT_COL] = [f"u{i}" for i in range(len(df))]
+    df[data.UNIT_COL] = [f"u{i}" for i in range(len(df))]
     render(df, HEURISTIC, unit="per_visitor")
     assert "Delta-method" not in st_log.texts()
     assert "Orders are taken as independent" not in st_log.texts("warning")
@@ -682,7 +682,7 @@ def test_per_visitor_does_not_pass_the_visitor_id(st_log):
 def test_missing_visitor_ids_stop_the_analysis(st_log):
     rng = np.random.default_rng(77)
     df = repeat_orders_df(rng)
-    df.loc[3, ula.UNIT_COL] = None
+    df.loc[3, data.UNIT_COL] = None
     render(df, HEURISTIC)
     errors = st_log.texts("error")
     assert "The analysis could not be run" in errors
@@ -691,20 +691,20 @@ def test_missing_visitor_ids_stop_the_analysis(st_log):
 
 def test_visitors_are_counted_as_distinct_ids_when_the_file_has_them():
     df = make_df({"A": [0, 20.0, 15.0, 0], "B": [0, 12.5, 0, 0]})
-    df[ula.UNIT_COL] = ["a1", "a2", "a2", "a3", "b1", "b2", "b3", "b4"]
-    assert ula.count_visitors_per_variant(df, KPI) == {"A": 3, "B": 4}
+    df[data.UNIT_COL] = ["a1", "a2", "a2", "a3", "b1", "b2", "b3", "b4"]
+    assert data.count_visitors_per_variant(df, KPI) == {"A": 3, "B": 4}
 
 
 @pytest.mark.parametrize("header", ["user_pseudo_id", "variant_user_pseudo_id", "Visitor ID"])
 def test_visitor_id_column_is_suggested(header):
     from utility.column_mapping import suggest_mapping
     mapping = suggest_mapping(["experience_variant_label", "purchase_revenue", header],
-                              ula.COLUMN_SPECS)
-    assert mapping[ula.UNIT_COL] == header
+                              data.COLUMN_SPECS)
+    assert mapping[data.UNIT_COL] == header
 
 
 def test_count_columns_are_not_taken_for_the_visitor_id():
     from utility.column_mapping import suggest_mapping
     mapping = suggest_mapping(["experience_variant_label", "purchase_revenue", "users",
-                               "visitors_count"], ula.COLUMN_SPECS)
-    assert mapping[ula.UNIT_COL] is None
+                               "visitors_count"], data.COLUMN_SPECS)
+    assert mapping[data.UNIT_COL] is None

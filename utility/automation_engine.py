@@ -430,7 +430,7 @@ def winsorize_continuous_data(
     exclude_zeros=True: the caps come from the non-zero rows only and only
     non-zero rows are capped, so zero-revenue visitors stay at exactly 0
     rather than being pulled up to a positive lower bound. Also used by
-    pages/user_level_analysis.py.
+    the User Level Analysis page (utility/user_level_analysis_ui/analysis.py).
 
     Returns (frame, lower_cap, upper_cap, description). The caps are None when
     no capping was applied (no non-zero values, or zero spread under the
