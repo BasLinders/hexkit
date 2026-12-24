@@ -10,7 +10,7 @@ from foe.frequentist import risk as foe_risk
 
 from utility import decision_risk_copy
 from utility.formatting import fmt_money
-from utility.small_sample import BOSCHLOO_MAX_PER_ARM
+from utility.small_sample import boschloo_fits
 
 from .frequentist import _TAIL_TO_ALTERNATIVE, calculate_frequentist_statistics
 from .frequentist_charts import display_ci_chart, plot_conversion_distributions, plot_uplift_vs_control
@@ -399,20 +399,21 @@ def _render_business_case(results, i, visitor_counts, conversion_counts, test_du
 
 def suggest_small_sample_analysis(visitor_counts, conversion_counts, confidence_level):
     """
-    Points users to Small Sample Analysis when every arm is small enough for
-    Boschloo's exact test, where the z-test's normal approximation is weakest.
+    Points users to Small Sample Analysis when every comparison with the
+    control is small enough for Boschloo's exact test (same rule as that page),
+    where the z-test's normal approximation is weakest.
     The button hands the inputs over through session state.
     """
     if not visitor_counts or any(v <= 0 for v in visitor_counts):
         return
-    if max(visitor_counts) > BOSCHLOO_MAX_PER_ARM:
+    if not boschloo_fits(visitor_counts, conversion_counts):
         return
     col_msg, col_btn = st.columns([4, 1], vertical_alignment="center")
     with col_msg:
         st.info(
-            f"Every variant has at most {BOSCHLOO_MAX_PER_ARM:,} visitors. The "
-            "z-test can be unreliable at this size, especially with few conversions. "
-            "**Small Sample Analysis** runs an exact test instead."
+            "The z-test can be unreliable with small samples, few conversions or "
+            "an uneven split. **Small Sample Analysis** can run an exact test on "
+            "these numbers."
         )
     with col_btn:
         if st.button("Use exact test", width="stretch"):
