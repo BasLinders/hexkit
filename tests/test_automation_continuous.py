@@ -1,5 +1,5 @@
 """
-utility/automation_engine.py and the automation page's continuous results
+utility/automation_engine/continuous.py and the automation page's continuous results
 (utility/automation_ui/results.py).
 
 run_continuous_analysis runs FOE's heuristic route with the count-data gate

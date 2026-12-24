@@ -222,7 +222,7 @@ chooses and runs the test:
 - outlier detection: `ContinuousMetricEngine.detect_outliers` (OLS influence
   up to 10,000 non-zero rows, per-variant SD above; zero rows never flagged)
 - winsorizing: `winsorize_series(..., exclude_zeros=True)`, through
-  `utility/automation_engine.winsorize_continuous_data`, which Automation
+  `utility/automation_engine/continuous.winsorize_continuous_data`, which Automation
   uses too
 - business case: `run_business_case` on the result's `summary_stats`
 
@@ -318,7 +318,7 @@ always-valid p-value and interval (`always_valid_p_value`, `ci_diff_low`,
 `ci_diff_high`, FOE 3.8.0). The Revenue Impact overlay uses
 `foe.bayesian.operations.BayesianEngine.run_monetary_projection`.
 
-### ✅ `utility/automation_engine.py` (powers `pages/automation.py`) — BigQuery → Airtable pipeline
+### ✅ `utility/automation_engine/` (powers `pages/automation.py`) — BigQuery → Airtable pipeline
 The most fully enginized surface in Hexkit. Uses:
 - `foe.frequentist.operations.FrequentistEngine`
 - `foe.bayesian.operations.BayesianEngine`
