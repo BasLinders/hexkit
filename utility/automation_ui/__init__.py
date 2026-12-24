@@ -9,7 +9,7 @@ The Automation page's wizard steps (pages/automation.py), one module each:
     send        Step 5 — send the payload to Airtable
 
 _airtable holds the Airtable base/table loading and field guessing that
-Steps 4 and 5 share. The statistics live in utility/automation_engine.py.
+Steps 4 and 5 share. The statistics live in utility/automation_engine/.
 
 The page's admin gate must run before any of these are imported.
 """
