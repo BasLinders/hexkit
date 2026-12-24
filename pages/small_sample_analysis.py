@@ -1,10 +1,11 @@
 """
 Small Sample Analysis — exact testing for conversion data with few units.
 
-Runs Boschloo's exact unconditional test (FOE BoschlooEngine) when every arm
-is small enough for it to finish in reasonable time, and falls back to the
-z-test (FOE FrequentistEngine.run_synthesis) above that size, telling the user
-which test ran and why.
+Runs Boschloo's exact unconditional test (FOE BoschlooEngine) when every
+comparison is small enough for it to finish in reasonable time (see
+utility.small_sample for the rule), and falls back to the z-test
+(FOE FrequentistEngine.run_synthesis) above that size, telling the user which
+test ran and why.
 
 An optional email mode relabels the inputs for campaign data (delivered,
 unique opens/clicks/conversions), lets the user pick the rate to test, and
@@ -26,7 +27,13 @@ from foe.core.models import AlternativeHypothesis, ExperimentInput
 from foe.frequentist import BoschlooEngine
 from foe.frequentist import FrequentistEngine, apply_sidak
 
-from utility.small_sample import BOSCHLOO_MAX_PER_ARM
+from utility.small_sample import (
+    BOSCHLOO_MAX_PER_ARM,
+    BOSCHLOO_SPARSE_MAX_PRODUCT,
+    SPARSE_COUNT,
+    boschloo_fits,
+    oversized_pairs,
+)
 
 st.set_page_config(page_title="Small Sample Analysis", page_icon="🔎", layout="wide")
 
@@ -221,19 +228,21 @@ def validate(labels, denominators, numerators, num_noun, den_noun) -> bool:
 #  Method selection and execution
 # --------------------------------------------------------------------------- #
 
-def choose_method(visitors: List[int]) -> Tuple[str, str]:
+def choose_method(
+    visitors: List[int], conversions: List[int], labels: List[str]
+) -> Tuple[str, str]:
     """Returns ("boschloo" | "ztest", reason shown to the user)."""
-    largest = max(visitors)
-    if largest <= BOSCHLOO_MAX_PER_ARM:
+    if boschloo_fits(visitors, conversions):
         return "boschloo", (
-            f"Every variant has at most {BOSCHLOO_MAX_PER_ARM:,} units, so the exact "
-            "test (Boschloo) is used. It controls the false-positive rate at any "
-            "sample size and handles zero conversions and uneven splits."
+            "The comparisons are small enough for the exact test (Boschloo). It "
+            "controls the false-positive rate at any sample size and handles zero "
+            "conversions and uneven splits."
         )
+    too_large = ", ".join(f"**{labels[i]}**" for i in oversized_pairs(visitors, conversions))
     return "ztest", (
-        f"The largest variant has {largest:,} units, above the exact-test limit of "
-        f"{BOSCHLOO_MAX_PER_ARM:,}. At this size the z-test is accurate and the exact "
-        "test would take too long, so the z-test is used."
+        f"The comparison of {too_large} with the control is too large for the exact "
+        "test, which would take too long. The z-test keeps the false-positive rate "
+        "at this size, so it is used."
     )
 
 
@@ -263,7 +272,10 @@ def run_boschloo_with_progress(data: ExperimentInput) -> list:
     bar = st.progress(0.0, text="Running Boschloo's exact test…")
     start = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(BoschlooEngine(max_visitors_per_arm=BOSCHLOO_MAX_PER_ARM).run, data)
+        # choose_method already capped the runtime on the product of the arm
+        # sizes; the engine's own limit is on the largest arm, so lift it.
+        engine = BoschlooEngine(max_visitors_per_arm=max(data.visitors))
+        future = pool.submit(engine.run, data)
         while not future.done():
             elapsed = time.monotonic() - start
             bar.progress(
@@ -475,9 +487,19 @@ reliable at any sample size and finds real effects more often than Fisher's
 exact test.
 
 **How the test is chosen**
-- Every variant has at most {BOSCHLOO_MAX_PER_ARM:,} units: Boschloo's exact test.
-- Larger: the z-test. It is accurate at that size, and the exact test would
-  take much longer.
+The exact test's runtime grows with the size of control times the size of
+each variant, so the choice is made per comparison with the control:
+- The smaller group has at most {BOSCHLOO_MAX_PER_ARM:,} units and the two
+  sizes multiplied stay within {BOSCHLOO_MAX_PER_ARM:,} × {BOSCHLOO_MAX_PER_ARM:,}
+  (for example 120 against 2,000): Boschloo's exact test.
+- A group has fewer than {SPARSE_COUNT} conversions or non-conversions and the
+  two sizes multiplied stay within {math.isqrt(BOSCHLOO_SPARSE_MAX_PRODUCT):,} ×
+  {math.isqrt(BOSCHLOO_SPARSE_MAX_PRODUCT):,}: Boschloo's exact test. With rare
+  conversions the z-test misses real effects.
+- Otherwise the z-test. It keeps the false-positive rate at that size, and the
+  exact test would take too long.
+
+If one comparison is too large, all comparisons use the z-test.
 
 **Typical uses**
 - Email A/B tests on small lists or segments.
@@ -568,7 +590,7 @@ def run():
     if not validate(labels, visitors, conversions, num_noun, den_noun):
         return
 
-    method, reason = choose_method(visitors)
+    method, reason = choose_method(visitors, conversions, labels)
     st.write("---")
     st.info(f"**Test used: {'Boschloo exact test' if method == 'boschloo' else 'z-test'}.** {reason}")
     if method == "ztest" and has_sparse_cells(visitors, conversions):
