@@ -1,4 +1,5 @@
 import logging
+import math
 import streamlit as st
 import altair as alt
 import pandas as pd
@@ -587,6 +588,7 @@ def analysis_section(df, params):
             st.write(
                 f"**Observed CR:** {latest_cr:.2%} vs **Baseline CR:** {base_cr:.2%}"
             )
+            show_always_valid_evidence(latest_look, alpha, num_variants)
 
             # --- POWER METRICS ---
             latest_power = merged.iloc[-1]["power"]
@@ -741,6 +743,43 @@ def analysis_section(df, params):
 
 # --- DOCUMENTATION ---
 
+def _fmt_pp(value):
+    """A difference in rates as signed percentage points; infinite ends as ±∞."""
+    if math.isinf(value):
+        return "−∞" if value < 0 else "∞"
+    return f"{value * 100:+.2f} pp"
+
+
+def show_always_valid_evidence(look, alpha, num_variants):
+    """
+    FOE's always-valid p-value and interval at the latest look. Unlike a
+    z-test on the counts so far, they stay valid however often the data are
+    checked. Both are at the per-comparison level alpha / num_variants
+    (Bonferroni, as the upper bound), and the p-value is at or below it
+    exactly when the LLR has crossed the upper bound.
+    """
+    if look.always_valid_p_value is None or look.ci_diff_low is None:
+        return
+    level = alpha / num_variants
+    av_col1, av_col2 = st.columns(2)
+    av_col1.metric(
+        "Always-valid p-value",
+        f"{look.always_valid_p_value:.4f}",
+        help=f"Significant at or below {level:.4g}"
+             + (f" (α = {alpha:.2g} split over {num_variants} variants)" if num_variants > 1 else "")
+             + ". Unlike the p-value of a z-test on the counts so far, it stays valid "
+               "however often you check the data. It only goes down as data come in.",
+    )
+    av_col2.metric(
+        f"Always-valid {1 - level:.4g} interval for the difference",
+        f"{_fmt_pp(look.ci_diff_low)} to {_fmt_pp(look.ci_diff_high)}",
+        help="Variant rate minus the baseline rate, in percentage points. It covers the "
+             "true difference however often you check the data, and excludes 0 exactly "
+             "when the test has crossed the significance boundary. It only narrows over "
+             "time.",
+    )
+
+
 def show_documentation():
     with st.expander("Benefits of mSPRT", expanded=False):
         st.markdown("""
@@ -805,6 +844,8 @@ def show_documentation():
             * **Upper Limit:** Significant difference (Reject Null). The test is two-sided: check the result card for the direction, a significant win or a significant loss.
             * **Lower Limit:** Futility. The data favour no difference over one the size of your MDE; a smaller effect is not ruled out.
             * **In Between lines:** Inconclusive - keep testing.
+        4.  **Read the always-valid p-value and interval** on each variant's card, not a
+            z-test p-value of the counts so far: that one is wrong after repeated looks.
 
         > * **Important:** Data is stored for **42 days (6 weeks)** and then automatically deleted.
         > * **Save your Experiment ID!** It is the only key to retrieve your data.

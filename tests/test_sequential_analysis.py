@@ -154,3 +154,27 @@ def test_futility_does_not_claim_the_target_lift_is_out_of_reach(st_log, inputs)
     assert "FUTILITY" in result.text
     assert "is not ruled out" in result.text
     assert "will not reach" not in st_log.texts()
+
+
+def metrics(st_log, label_start):
+    return [c.args[1] for c in st_log if c.method == "metric" and c.args[0].startswith(label_start)]
+
+
+def test_cards_show_foe_always_valid_p_value_and_interval(st_log, inputs):
+    df = long_df({"Control": (1000, 100), "Variant 1": (1000, 125), "Variant 2": (1000, 98)})
+    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE, num_variants=2))
+
+    looks = [t.final for t in foe_trajectories(df, page.TEST_TYPE_MULTI_SAMPLE, 2)]
+    assert metrics(st_log, "Always-valid p-value") == [
+        f"{look.always_valid_p_value:.4f}" for look in looks
+    ]
+    # Per-comparison level: 1 - 0.05 / 2.
+    assert metrics(st_log, "Always-valid 0.975 interval") == [
+        f"{look.ci_diff_low * 100:+.2f} pp to {look.ci_diff_high * 100:+.2f} pp" for look in looks
+    ]
+
+
+def test_infinite_interval_ends_show_as_infinity():
+    assert page._fmt_pp(float("-inf")) == "−∞"
+    assert page._fmt_pp(float("inf")) == "∞"
+    assert page._fmt_pp(0.0123) == "+1.23 pp"
