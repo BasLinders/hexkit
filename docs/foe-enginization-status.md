@@ -130,7 +130,12 @@ The page's code lives in `utility/experiment_analysis_ui/` (one module per part)
   - FPR / FNDR risk: `foe.frequentist.risk` (`false_positive_risk`,
     `fpr_at_p_value`, `false_negative_discovery_rate`, `resolve_prior`).
     These use the power the test was *planned* for, entered by the user,
-    not post-hoc power.
+    not post-hoc power. When the user also enters the planned relative MDE,
+    they use the power reached at that MDE with the visitors collected
+    instead (`foe.frequentist.power.calculate_analytical_power`, observed
+    control rate as baseline, via `utility/decision_risk_copy.py`); this
+    never uses the observed difference or the p-value. The Automation flow
+    does the same for its Frequentist result.
   - monetary impact: `FrequentistEngine.estimate_monetary_impact_per_variant`
     / `generate_monetary_conclusion`
 
