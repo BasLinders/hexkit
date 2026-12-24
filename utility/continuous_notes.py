@@ -1,8 +1,8 @@
 """
 Notes on FOE continuous-metric results that Hexkit shows next to them.
 
-Shared by pages/user_level_analysis.py and the Automation page, without
-Streamlit, so both say the same thing.
+Shared by the User Level Analysis page (utility/user_level_analysis_ui/) and
+the Automation page, without Streamlit, so both say the same thing.
 """
 
 from __future__ import annotations

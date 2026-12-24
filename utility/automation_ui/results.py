@@ -12,10 +12,7 @@ from utility.automation_engine import (
     MONETARY_METHOD_GUIDANCE,
     build_airtable_payload,
 )
-
-
-def _fmt_money(x: float) -> str:
-    return "Unbounded" if math.isinf(x) else f"€{x:,.0f}"
+from utility.formatting import fmt_money
 
 
 # Risk flags the continuous block already explains in its own words.
@@ -244,8 +241,8 @@ def _render_frequentist(freq: dict, revenue_tag: str):
     ci_low, ci_high = freq["effect_on_revenue_ci"]
     st.metric(
         f"Effect on revenue ({freq['projection_days']}d)",
-        _fmt_money(freq["effect_on_revenue"]),
-        help=f"CI: {_fmt_money(ci_low)} to {_fmt_money(ci_high)}",
+        fmt_money(freq["effect_on_revenue"]),
+        help=f"CI: {fmt_money(ci_low)} to {fmt_money(ci_high)}",
     )
     st.caption(freq["conclusion"])
     if freq.get("monetary_conclusion"):
@@ -262,10 +259,10 @@ def _render_bayesian(bayes: dict, revenue_tag: str):
     c2.metric("Probability to be best", f"{bayes['prob_being_best']:.1%}")
     c3.metric(
         f"Effect on revenue ({bayes['projection_days']}d)",
-        _fmt_money(bayes["effect_on_revenue"]),
+        fmt_money(bayes["effect_on_revenue"]),
         help=(
-            f"Expected uplift {_fmt_money(bayes['expected_revenue_uplift'])} / "
-            f"expected risk {_fmt_money(bayes['expected_revenue_risk'])}"
+            f"Expected uplift {fmt_money(bayes['expected_revenue_uplift'])} / "
+            f"expected risk {fmt_money(bayes['expected_revenue_risk'])}"
         ),
     )
     st.caption(bayes["conclusion"])
@@ -320,8 +317,8 @@ def _render_continuous(cont: dict, revenue_tag: str):
     }.get(cont.get("interval_method"), "")
     st.metric(
         f"Effect on revenue ({cont['projection_days']}d)",
-        _fmt_money(cont["effect_on_revenue"]),
-        help=f"CI{ci_source}: {_fmt_money(ci_low)} to {_fmt_money(ci_high)}",
+        fmt_money(cont["effect_on_revenue"]),
+        help=f"CI{ci_source}: {fmt_money(ci_low)} to {fmt_money(ci_high)}",
     )
     st.caption(cont["conclusion"])
     if cont.get("monetary_conclusion"):

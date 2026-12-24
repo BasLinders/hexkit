@@ -100,7 +100,7 @@ def test_every_third_party_import_is_a_hexkit_requirement():
 
 def test_statsmodels_formula_users_also_require_patsy():
     users = [p for p in _source_files() if any(m.startswith("statsmodels.formula") for m in _imports(p))]
-    assert users, "expected pages/user_level_analysis.py to use statsmodels.formula"
+    assert users, "expected utility/user_level_analysis_ui/analysis.py to use statsmodels.formula"
     assert "patsy" in _requirement_names()
     assert "statsmodels" in _requirement_names()
 

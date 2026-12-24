@@ -3,7 +3,6 @@ import io
 
 import pandas as pd
 
-import pages.user_level_analysis as ula
 from utility.column_mapping import (
     ColumnSpec,
     apply_mapping,
@@ -11,6 +10,7 @@ from utility.column_mapping import (
     normalize_header,
     suggest_mapping,
 )
+from utility.user_level_analysis_ui import data
 
 SPECS = [
     ColumnSpec("experience_variant_label", "Variant label",
@@ -72,12 +72,12 @@ def test_two_variant_like_headers_no_longer_crash_user_level_preprocessing():
     # Previously both headers were renamed to experience_variant_label, giving a
     # duplicate column that crashed pd.Categorical.
     csv = b"variant_id,variant_name,Revenue (EUR)\n1,A,10\n2,B,0\n"
-    raw = ula._read_csv_cached(io.BytesIO(csv))
-    mapping = suggest_mapping(raw.columns, ula.COLUMN_SPECS)
+    raw = data.read_csv_cached(io.BytesIO(csv))
+    mapping = suggest_mapping(raw.columns, data.COLUMN_SPECS)
     mapping["experience_variant_label"] = "variant_name"  # the user's pick
     assert mapping["purchase_revenue"] == "Revenue (EUR)"
 
-    df, errors, _ = ula.preprocess_data(apply_mapping(raw, mapping))
+    df, errors, _ = data.preprocess_data(apply_mapping(raw, mapping))
     assert errors == []
     assert list(df["experience_variant_label"]) == ["A", "B"]
     assert list(df["purchase_revenue"]) == [10.0, 0.0]
