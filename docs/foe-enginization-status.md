@@ -310,6 +310,7 @@ of the engine has been removed. The page only computes the Wald CI bounds for
 the forest plot.
 
 ### ✅ `pages/sequential_analysis.py` — Sequential (always-valid) testing
+The page's code lives in `utility/sequential_analysis_ui/` (one module per part).
 Enginized: the LLR boundaries and trajectory run in
 `foe.sequential.operations.SequentialEngine` (`calculate_boundaries`,
 `process_test_trajectory`). Each variant's card shows the latest look's
