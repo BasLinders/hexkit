@@ -316,10 +316,7 @@ def _render_pretest_baseline(project: str, dataset: str, start_date: str) -> boo
     else:
         render_sql_viewer(baseline_sql, key="auto_pretest_sql")
         pretest_result_key = "auto_pretest_daily_result" if use_seasonal_pretest else "auto_pretest_result"
-        render_execution_gate(
-            project, baseline_sql, result_key=pretest_result_key, allow_preview=True,
-            dataset=dataset,
-        )
+        render_execution_gate(project, dataset, baseline_sql, result_key=pretest_result_key)
     return want_pretest
 
 
@@ -412,9 +409,7 @@ def _render_experiment_query(
         chain = binomial_chain or continuous_chain
         sql = build_experiment_single_output_sql(shared_scan_select, chain)
         render_sql_viewer(sql, key="auto_sql")
-        render_execution_gate(
-            project, sql, result_key=f"auto_{label}_result", allow_preview=True, dataset=dataset,
-        )
+        render_execution_gate(project, dataset, sql, result_key=f"auto_{label}_result")
     return True
 
 

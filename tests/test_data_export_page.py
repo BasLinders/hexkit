@@ -35,7 +35,7 @@ def shell(st_log, monkeypatch):
     monkeypatch.setattr(page, "run_experiment_mode", lambda *a: calls.append(("experiment", a)))
     monkeypatch.setattr(page, "build_sql", lambda mode, params: f"SELECT {params}")
     monkeypatch.setattr(page, "render_sql_viewer", lambda sql, key: calls.append(("sql", sql, key)))
-    monkeypatch.setattr(page, "render_execution_gate", lambda *a: calls.append(("gate", a)))
+    monkeypatch.setattr(page, "render_execution_gate", lambda *a, **k: calls.append(("gate", a, k)))
     monkeypatch.setattr(page, "render_sql_build_error", lambda e: calls.append(("build_error", str(e))))
     return calls
 
@@ -45,15 +45,16 @@ def choose(monkeypatch, mode):
 
 
 @pytest.mark.parametrize("mode", ["baseline", "sequential", "interaction"])
-def test_single_query_modes_build_show_and_gate_their_sql(shell, monkeypatch, mode):
+def test_single_query_modes_build_show_and_gate_their_sql_sequential_as_a_script(shell, monkeypatch, mode):
     choose(monkeypatch, mode)
 
     page.run()
 
     args = ("proj", "ds", "2026-09-01", "2026-09-20")
     sql = f"SELECT {mode}-params"
-    assert shell == [("inputs", mode, args), ("sql", sql, f"{mode}_sql"),
-                     ("gate", ("proj", "ds", sql, mode))]
+    gate = ("gate", ("proj", "ds", sql),
+            {"result_key": f"{mode}_result", "is_script": mode == "sequential"})
+    assert shell == [("inputs", mode, args), ("sql", sql, f"{mode}_sql"), gate]
 
 
 def test_experiment_mode_runs_its_own_queries(shell, monkeypatch):

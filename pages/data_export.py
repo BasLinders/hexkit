@@ -5,21 +5,31 @@ The page's code lives in utility/data_export_ui/.
 
 from __future__ import annotations
 
+from typing import Union
+
 import streamlit as st
 
 from utility.bq_ui_components import (
     render_connection_selectors,
     render_date_range,
+    render_execution_gate,
     render_gcp_credentials_gate,
     render_sql_build_error,
     render_sql_viewer,
 )
 from utility.data_export_ui.baseline import render_baseline_inputs
-from utility.data_export_ui.execution import build_sql, render_execution_gate
 from utility.data_export_ui.experiment import render_experiment_inputs, run_experiment_mode
 from utility.data_export_ui.interaction import render_interaction_inputs
 from utility.data_export_ui.sequential import render_sequential_inputs
-from utility.sql_builder import SqlBuildError
+from utility.sql_builder import (
+    BaselineParams,
+    InteractionParams,
+    SequentialParams,
+    SqlBuildError,
+    build_baseline,
+    build_interaction,
+    build_sequential,
+)
 
 # --- Mode registry -----------------------------------------------------------
 # Add new export modes here. Each entry: (key, sidebar_label).
@@ -31,6 +41,22 @@ EXPORT_MODES: list[tuple[str, str]] = [
     ("sequential",   "🔁 Sequential test"),
     ("interaction",  "🔀 Interaction export"),
 ]
+
+
+def build_sql(
+    mode: str,
+    params: Union[BaselineParams, SequentialParams, InteractionParams],
+) -> str:
+    """Route params to the correct SQL builder. Experiment mode (binomial /
+    continuous, one or both) is handled separately by run_experiment_mode —
+    it needs a shared events_* scan and, when both outputs are selected, a
+    different (session-based) execution path than the other modes here."""
+    builders = {
+        "baseline":    lambda p: build_baseline(p),
+        "sequential":  lambda p: build_sequential(p),
+        "interaction": lambda p: build_interaction(p),
+    }
+    return builders[mode](params)
 
 
 def run() -> None:
@@ -106,7 +132,11 @@ def run() -> None:
     render_sql_viewer(sql, key=f"{mode}_sql")
 
     # --- Execution gate ------------------------------------------------------
-    render_execution_gate(project, dataset, sql, mode)
+    render_execution_gate(
+        project, dataset, sql, result_key=f"{mode}_result",
+        # Sequential SQL is a script (CREATE TABLE, INSERT): no dry run or preview.
+        is_script=mode == "sequential",
+    )
 
 
 if __name__ == "__main__":

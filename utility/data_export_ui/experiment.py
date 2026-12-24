@@ -9,6 +9,7 @@ import streamlit as st
 
 from utility.bq_ui_components import (
     render_combined_execution_gate,
+    render_execution_gate,
     render_kpi_checkboxes,
     render_sql_viewer,
     render_user_filter,
@@ -27,7 +28,6 @@ from utility.sql_builder import (
 )
 
 from ._common import experiments_valid
-from .execution import render_execution_gate
 
 
 def render_experiment_inputs(
@@ -221,7 +221,7 @@ def run_experiment_mode(project: str, dataset: str, selected: dict) -> None:
         sql = build_experiment_single_output_sql(shared_scan_select, chain)
 
         render_sql_viewer(sql, key=f"experiment_{label}_sql")
-        render_execution_gate(project, dataset, sql, f"experiment_{label}")
+        render_execution_gate(project, dataset, sql, result_key=f"experiment_{label}_result")
 
 
 def _render_continuous_options():
