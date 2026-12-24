@@ -1,5 +1,5 @@
 """
-pages/sequential_analysis.py against FOE 3.0's SequentialTrajectory models
+The Sequential Analysis page (utility/sequential_analysis_ui/) against FOE 3.0's SequentialTrajectory models
 (FOE PR #66).
 
 process_test_trajectory returns one SequentialTrajectory per challenger
@@ -17,14 +17,15 @@ import pandas as pd
 import pytest
 
 # st_supabase_connection imports streamlit.connections, which the conftest
-# Streamlit stub doesn't have; the page only needs the class name at import.
+# Streamlit stub doesn't have; the page's storage module only needs the class name at import.
 _supabase = types.ModuleType("st_supabase_connection")
 _supabase.SupabaseConnection = object
 sys.modules.setdefault("st_supabase_connection", _supabase)
 
-import pages.sequential_analysis as page  # noqa: E402
+import streamlit as st  # noqa: E402
 from foe.sequential import SequentialEngine
 from foe.sequential import TestType as FoeTestType
+from utility.sequential_analysis_ui import analysis, constants, variant_card  # noqa: E402
 
 DATES = [dt.date(2026, 11, 1) + dt.timedelta(days=i) for i in range(5)]
 
@@ -48,16 +49,16 @@ def params(test_type, num_variants=1):
 def inputs(monkeypatch):
     """Widgets return their default value (the recorder stub returns a stand-in)."""
     for name in ("number_input", "slider", "checkbox", "selectbox"):
-        monkeypatch.setattr(page.st, name, lambda *a, **k: k.get("value", 0), raising=False)
+        monkeypatch.setattr(st, name, lambda *a, **k: k.get("value", 0), raising=False)
 
 
 def foe_trajectories(df, test_type, num_variants):
-    foe_type = (FoeTestType.MULTI_SAMPLE if test_type == page.TEST_TYPE_MULTI_SAMPLE
+    foe_type = (FoeTestType.MULTI_SAMPLE if test_type == constants.TEST_TYPE_MULTI_SAMPLE
                 else FoeTestType.ONE_SAMPLE)
     return SequentialEngine().process_test_trajectory(
         df=df, test_type=foe_type, tau=0.0004, alpha=0.05, beta=0.2,
         num_variants=num_variants,
-        baseline_cr=0.10 if test_type == page.TEST_TYPE_ONE_SAMPLE else None,
+        baseline_cr=0.10 if test_type == constants.TEST_TYPE_ONE_SAMPLE else None,
         max_visitors=50000, control_group_name="Control",
     )
 
@@ -68,9 +69,9 @@ def current_llrs(st_log):
 
 def test_multi_sample_shows_foe_llr_per_variant(st_log, inputs):
     df = long_df({"Control": (1000, 100), "Variant 1": (1000, 125), "Variant 2": (1000, 98)})
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE, num_variants=2))
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE, num_variants=2))
 
-    expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, page.TEST_TYPE_MULTI_SAMPLE, 2)]
+    expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, constants.TEST_TYPE_MULTI_SAMPLE, 2)]
     assert current_llrs(st_log) == expected
     assert not [c for c in st_log if c.method == "warning" and "Waiting" in c.text]
     assert sum(c.method == "altair_chart" for c in st_log) == 2  # LLR + power
@@ -78,16 +79,16 @@ def test_multi_sample_shows_foe_llr_per_variant(st_log, inputs):
 
 def test_one_sample_shows_foe_llr(st_log, inputs):
     df = long_df({"Variant 1": (1000, 130)})
-    page.analysis_section(df, params(page.TEST_TYPE_ONE_SAMPLE))
+    analysis.analysis_section(df, params(constants.TEST_TYPE_ONE_SAMPLE))
 
-    expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, page.TEST_TYPE_ONE_SAMPLE, 1)]
+    expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, constants.TEST_TYPE_ONE_SAMPLE, 1)]
     assert current_llrs(st_log) == expected
     assert sum(c.method == "altair_chart" for c in st_log) == 2
 
 
 def test_multi_sample_without_control_waits_instead_of_crashing(st_log, inputs):
     df = long_df({"Variant 1": (1000, 125)})
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE))
 
     assert any(c.method == "warning" and "Waiting for data" in c.text for c in st_log)
     assert current_llrs(st_log) == []
@@ -97,9 +98,9 @@ def test_multi_sample_without_control_waits_instead_of_crashing(st_log, inputs):
 def test_variant_starting_later_than_control_renders(st_log, inputs):
     df = long_df({"Control": (1000, 100), "Variant 1": (1000, 125)})
     df = df[~((df["variant_name"] == "Variant 1") & (df["measurement_date"] == DATES[0]))]
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE))
 
-    expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, page.TEST_TYPE_MULTI_SAMPLE, 1)]
+    expected = [f"{t.final.llr:.2f}" for t in foe_trajectories(df, constants.TEST_TYPE_MULTI_SAMPLE, 1)]
     assert current_llrs(st_log) == expected
 
 
@@ -118,8 +119,8 @@ def status_of(df, test_type, num_variants=1):
 
 def test_significantly_worse_variant_is_a_loss_not_a_win(st_log, inputs):
     df = long_df({"Control": (1000, 125), "Variant 1": (1000, 95)})
-    assert status_of(df, page.TEST_TYPE_MULTI_SAMPLE) == ["significant_loss"]
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+    assert status_of(df, constants.TEST_TYPE_MULTI_SAMPLE) == ["significant_loss"]
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE))
 
     [result] = results(st_log)
     assert result.method == "error" and "SIGNIFICANT LOSS" in result.text
@@ -129,8 +130,8 @@ def test_significantly_worse_variant_is_a_loss_not_a_win(st_log, inputs):
 
 def test_one_sample_worse_than_baseline_is_a_loss(st_log, inputs):
     df = long_df({"Variant 1": (1000, 70)})
-    assert status_of(df, page.TEST_TYPE_ONE_SAMPLE) == ["significant_loss"]
-    page.analysis_section(df, params(page.TEST_TYPE_ONE_SAMPLE))
+    assert status_of(df, constants.TEST_TYPE_ONE_SAMPLE) == ["significant_loss"]
+    analysis.analysis_section(df, params(constants.TEST_TYPE_ONE_SAMPLE))
 
     [result] = results(st_log)
     assert result.method == "error" and "SIGNIFICANT LOSS" in result.text
@@ -138,8 +139,8 @@ def test_one_sample_worse_than_baseline_is_a_loss(st_log, inputs):
 
 def test_significantly_better_variant_is_a_win(st_log, inputs):
     df = long_df({"Control": (1000, 100), "Variant 1": (1000, 130)})
-    assert status_of(df, page.TEST_TYPE_MULTI_SAMPLE) == ["winner"]
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+    assert status_of(df, constants.TEST_TYPE_MULTI_SAMPLE) == ["winner"]
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE))
 
     [result] = results(st_log)
     assert result.method == "success" and "SIGNIFICANT POSITIVE" in result.text
@@ -147,8 +148,8 @@ def test_significantly_better_variant_is_a_win(st_log, inputs):
 
 def test_futility_does_not_claim_the_target_lift_is_out_of_reach(st_log, inputs):
     df = long_df({"Control": (4000, 400), "Variant 1": (4000, 401)})
-    assert status_of(df, page.TEST_TYPE_MULTI_SAMPLE) == ["loser"]
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE))
+    assert status_of(df, constants.TEST_TYPE_MULTI_SAMPLE) == ["loser"]
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE))
 
     [result] = results(st_log)
     assert "FUTILITY" in result.text
@@ -162,9 +163,9 @@ def metrics(st_log, label_start):
 
 def test_cards_show_foe_always_valid_p_value_and_interval(st_log, inputs):
     df = long_df({"Control": (1000, 100), "Variant 1": (1000, 125), "Variant 2": (1000, 98)})
-    page.analysis_section(df, params(page.TEST_TYPE_MULTI_SAMPLE, num_variants=2))
+    analysis.analysis_section(df, params(constants.TEST_TYPE_MULTI_SAMPLE, num_variants=2))
 
-    looks = [t.final for t in foe_trajectories(df, page.TEST_TYPE_MULTI_SAMPLE, 2)]
+    looks = [t.final for t in foe_trajectories(df, constants.TEST_TYPE_MULTI_SAMPLE, 2)]
     assert metrics(st_log, "Always-valid p-value") == [
         f"{look.always_valid_p_value:.4f}" for look in looks
     ]
@@ -175,6 +176,6 @@ def test_cards_show_foe_always_valid_p_value_and_interval(st_log, inputs):
 
 
 def test_infinite_interval_ends_show_as_infinity():
-    assert page._fmt_pp(float("-inf")) == "−∞"
-    assert page._fmt_pp(float("inf")) == "∞"
-    assert page._fmt_pp(0.0123) == "+1.23 pp"
+    assert variant_card._fmt_pp(float("-inf")) == "−∞"
+    assert variant_card._fmt_pp(float("inf")) == "∞"
+    assert variant_card._fmt_pp(0.0123) == "+1.23 pp"
