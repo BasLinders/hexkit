@@ -312,7 +312,9 @@ the forest plot.
 ### ✅ `pages/sequential_analysis.py` — Sequential (always-valid) testing
 Enginized: the LLR boundaries and trajectory run in
 `foe.sequential.operations.SequentialEngine` (`calculate_boundaries`,
-`process_test_trajectory`). The Revenue Impact overlay uses
+`process_test_trajectory`). Each variant's card shows the latest look's
+always-valid p-value and interval (`always_valid_p_value`, `ci_diff_low`,
+`ci_diff_high`, FOE 3.8.0). The Revenue Impact overlay uses
 `foe.bayesian.operations.BayesianEngine.run_monetary_projection`.
 
 ### ✅ `utility/automation_engine.py` (powers `pages/automation.py`) — BigQuery → Airtable pipeline

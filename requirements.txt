@@ -23,4 +23,4 @@ pydantic>=2.0.0
 google-genai>=0.3.0
 # FOE main at #123 (lists projects without a BigQuery project set). Not
 # tagged yet: switch to the next release tag once FOE cuts one.
-foe[bigquery] @ git+https://github.com/BasLinders/first-order-engine.git@a17739a965ff339bd591c1c3a0aed50d5a1f5800
+foe[bigquery] @ git+https://github.com/BasLinders/first-order-engine.git@1518e0234d84d43cd6b401eb35278008b26d973c
